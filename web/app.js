@@ -772,13 +772,21 @@ function timetable(stops, parent, renderStop) {
   }
 }
 
+function trainNumbers(train) {
+  return train.numbers?.length ? train.numbers : [train.number];
+}
+
+function formatTrainNumbers(train) {
+  return trainNumbers(train).join('/');
+}
+
 function showTrip(id, serviceDate, liveLine=false) {
   return updatePanel(async () => {
     const key=encodeURIComponent(id);
     const [trip,displayLegs]=await Promise.all([get('/api/trip/'+key),get('/api/region-live?trip='+key)]);
     return {...trip,displayLegs};
   }, trip => {
-    section(trip.number);
+    section(formatTrainNumbers(trip));
     trip.liveLine=liveLine;
     el('p', [trip.origin, trip.destination].filter(Boolean).join(' → '), panel);
     if (trip.inferredLegs || trip.displayLegs.length) el('small','轨迹可能和实际不符，仅供参考。',panel,'meta');
@@ -801,6 +809,10 @@ function showTrip(id, serviceDate, liveLine=false) {
     timetable(trip.stops, schedule, (stop, cell, number) => {
       el('span', number, cell, 'stop-number');
       action(cell, stop.name, () => showStation(stop.id));
+      const prev = trip.stops[number - 2];
+      if (stop.trainNumber && prev?.trainNumber && stop.trainNumber !== prev.trainNumber) {
+        el('span', `改 ${stop.trainNumber}`, cell, 'train-number-change');
+      }
     });
   });
 }
@@ -1260,7 +1272,10 @@ function search(term, stationPosition) {
         return;
       }
     }
-    const exact = results.trains.filter(train => train.number.toUpperCase() === term.toUpperCase());
+    const upper = term.toUpperCase();
+    const exact = results.trains.filter(train =>
+      formatTrainNumbers(train).toUpperCase() === upper ||
+      trainNumbers(train).some(num => num.toUpperCase() === upper));
     if (!stationPosition && exact.length === 1) {
       showTrip(exact[0].id);
       return;
@@ -1278,7 +1293,7 @@ function search(term, stationPosition) {
     if (results.trains.length) {
       el('h3', '车次', panel);
       for (const train of results.trains) {
-        const button = action(panel, train.number, () => showTrip(train.id), 'result');
+        const button = action(panel, formatTrainNumbers(train), () => showTrip(train.id), 'result');
         el('small', [train.origin, train.destination].filter(Boolean).join(' → '), button);
       }
     }

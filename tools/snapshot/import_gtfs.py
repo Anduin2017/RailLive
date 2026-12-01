@@ -69,6 +69,56 @@ def repair_overnight_arrivals(db):
     return len(updates)
 
 
+def import_trip_numbers(db, archive):
+    """Populate per-segment train numbers and validate change points against times."""
+    db.execute("""
+        CREATE TABLE trip_numbers(
+            trip TEXT, seq INTEGER, number TEXT COLLATE NOCASE,
+            PRIMARY KEY(trip, seq)
+        )
+    """)
+    if "train_numbers.txt" in set(archive.namelist()):
+        records = []
+        for row in rows(archive, "train_numbers.txt"):
+            trip = row["trip_id"].strip()
+            seq = int(row["start_sequence"])
+            number = row["train_number"].strip()
+            if not trip or not number:
+                raise ValueError(f"Invalid train_numbers row: {row}")
+            records.append((trip, seq, number))
+        db.executemany("INSERT INTO trip_numbers VALUES (?,?,?)", records)
+        orphan = db.execute("""
+            SELECT tn.trip, tn.seq FROM trip_numbers tn
+            LEFT JOIN times t ON t.trip=tn.trip AND t.seq=tn.seq
+            WHERE t.trip IS NULL LIMIT 5
+        """).fetchall()
+        if orphan:
+            raise ValueError(f"Unmatched train_numbers stop references: {orphan}")
+        mismatch = db.execute("""
+            SELECT tn.trip, tn.seq, first.min_seq, tn.number, tr.number
+            FROM trip_numbers tn
+            JOIN trips tr ON tr.id=tn.trip
+            JOIN (SELECT trip, min(seq) AS min_seq FROM times GROUP BY trip) first ON first.trip=tn.trip
+            WHERE tn.seq=(SELECT min(seq) FROM trip_numbers WHERE trip=tn.trip)
+              AND (tn.seq <> first.min_seq OR tn.number <> tr.number)
+            LIMIT 5
+        """).fetchall()
+        if mismatch:
+            raise ValueError(f"Initial train_numbers segment must match trips.number at first stop: {mismatch}")
+    db.execute("""
+        INSERT INTO trip_numbers(trip, seq, number)
+        SELECT t.id, COALESCE(min(v.seq), 1), t.number
+        FROM trips t
+        LEFT JOIN times v ON v.trip=t.id
+        WHERE t.id NOT IN (SELECT DISTINCT trip FROM trip_numbers)
+        GROUP BY t.id
+    """)
+    db.execute("CREATE INDEX trip_numbers_number ON trip_numbers(number)")
+    return db.execute("""
+        SELECT count(*) FROM (SELECT trip FROM trip_numbers GROUP BY trip HAVING count(DISTINCT number) > 1)
+    """).fetchone()[0]
+
+
 def merge_station_aliases(db, source_aliases):
     # The publisher assigns coordinates by name. Several codes sharing those
     # coordinates only count as one physical station with independent evidence.
@@ -143,6 +193,8 @@ def main():
                                          "arrival_time", "departure_time"], "times")
         corrected_arrivals = repair_overnight_arrivals(db)
         print("Corrected overnight arrivals:", corrected_arrivals)
+        multi_number_trips = import_trip_numbers(db, archive)
+        print("Multi-number trips:", multi_number_trips)
         insert(db, archive, "calendar_dates", ["service_id", "date", "exception_type"], "dates")
         db.executemany("INSERT INTO shapes VALUES (?,?)", geometry(archive))
         db.executemany("INSERT INTO stop_pinyin VALUES (?,?)", (
@@ -168,7 +220,7 @@ def main():
         meta["overnightArrivalsCorrected"] = corrected_arrivals
         for table in ("trips", "stops", "times", "shapes"):
             meta[table] = db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-        meta["numbers"] = db.execute("SELECT count(DISTINCT number) FROM trips").fetchone()[0]
+        meta["numbers"] = db.execute("SELECT count(DISTINCT number) FROM trip_numbers").fetchone()[0]
         meta["mappedTrips"] = db.execute("SELECT count(*) FROM trips JOIN shapes ON shape=shapes.id").fetchone()[0]
         db.execute("INSERT INTO metadata VALUES (?)", (json.dumps(meta, ensure_ascii=False),))
         print(json.dumps(meta, ensure_ascii=False))

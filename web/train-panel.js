@@ -6,9 +6,20 @@ function scheduledStopTimes(stop, terminal) {
   return {arrival: invalid ? null : arrival, departure};
 }
 
+function activeTrainNumber(trip, calls, sec) {
+  if (!trip.numbers?.length) return trip.number;
+  let current = calls[0]?.trainNumber || trip.number;
+  for (let i = 0; i < calls.length; i++) {
+    const stop = calls[i];
+    const at = i === 0 ? stop.depart : (stop.arrive ?? stop.depart);
+    if (at !== null && sec >= at && stop.trainNumber) current = stop.trainNumber;
+  }
+  return current;
+}
+
 function trainMotionView(trip, host, runPicker) {
   let markerSource, model, position, lastCaption, lastParked, lastZoom, run, lastAt, lastSecond;
-  let lastLeg, departureAt, captionSecond, captionSpeed;
+  let lastLeg, departureAt, captionSecond, captionSpeed, captionNumber;
   let cameraMode='static', heading, previousView, lastTrack;
   host.className='journey';
   const calls=trip.stops.map((stop,index)=>{
@@ -105,7 +116,12 @@ function trainMotionView(trip, host, runPicker) {
     }
     const row=el('li',null,list);
     const scheduled=el('time',null,row);
-    action(row,stop.name,()=>showStation(stop.id));
+    const stationCell=el('div',null,row,'journey-stop-name');
+    action(stationCell,stop.name,()=>showStation(stop.id));
+    const prev=calls[i-1];
+    if (stop.trainNumber && prev?.trainNumber && stop.trainNumber !== prev.trainNumber) {
+      el('small',`改 ${stop.trainNumber}`,stationCell,'train-number-change');
+    }
     const countdown=el('span',null,row);
     return {row,scheduled,countdown};
   });
@@ -233,14 +249,16 @@ function trainMotionView(trip, host, runPicker) {
     }
     const seconds=Math.floor((t-run.serviceMidnight)/1000);
     const speedKmh=Math.round(sample.speed);
+    const activeNumber=activeTrainNumber(trip, calls, seconds);
     let caption=lastCaption;
-    if (!caption || seconds!==captionSecond || speedKmh!==captionSpeed) {
+    if (!caption || seconds!==captionSecond || speedKmh!==captionSpeed || activeNumber!==captionNumber) {
       const next=calls.find((s,i)=>i>0 && s.arrive!==null && s.arrive>seconds);
-      caption=trip.number+'\n'+speedKmh+' km/h';
+      caption=activeNumber+'\n'+speedKmh+' km/h';
       if (next) caption+='\n-> '+next.name+' ('+duration(next.arrive-seconds)+')';
       if (routeLabel) caption+='\n'+routeLabel;
       captionSecond=seconds;
       captionSpeed=speedKmh;
+      captionNumber=activeNumber;
     }
     // Display legs restart their distance at zero. A seek to the same distance
     // on a different leg must still move both the train and its camera.
@@ -262,7 +280,7 @@ function trainMotionView(trip, host, runPicker) {
     // points down the track, including during reverse playback or a time seek.
     if (ahead[0]!==behind[0] || ahead[1]!==behind[1]) heading=bearing;
     heading ??= map.getBearing();
-    const head={type:'Feature',id:1,properties:{caption,bearing,parked,prefix:trip.number[0]},geometry:{type:'Point',coordinates:position}};
+    const head={type:'Feature',id:1,properties:{caption,bearing,parked,prefix:activeNumber[0]},geometry:{type:'Point',coordinates:position}};
     if (sample.leg && sample.leg!==lastLeg) {
       lastLeg=sample.leg;
       departureAt=sample.leg.sample(0).at;

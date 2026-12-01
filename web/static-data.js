@@ -63,18 +63,29 @@ window.staticRailData = (() => {
     return names(row).filter(s=>s.includes(term))
       .map(s=>[s!==term,!s.startsWith(term),Array.from(s).length,s]).sort(tuple)[0];
   }
+  function trainRank(train, upper) {
+    const nums = train.numbers?.length ? train.numbers : [train.number];
+    if (upper.includes('/')) {
+      const joined = nums.join('/').toUpperCase();
+      return joined.startsWith(upper) ? [joined !== upper, joined.length, joined, train.id] : null;
+    }
+    return nums
+      .map(n => n.toUpperCase())
+      .filter(n => n.startsWith(upper))
+      .map(n => [n !== upper, n.length, n, train.id])
+      .sort(tuple)[0] || null;
+  }
   async function search(params) {
     const q = (params.get('q') || '').trim().slice(0,60);
     if (!q) return {trains:[], stations:[], lines:[]};
-    const term=q.toLowerCase();
+    const term=q.toLowerCase(), upper=q.toUpperCase();
     const [trains, stations, lines] = await Promise.all([
-      /^[a-z0-9]+$/i.test(q) ? table('search-trains') : [], table('search-stations'),
+      /^[a-z0-9]+(?:\/[a-z0-9]+)*$/i.test(q) ? table('search-trains') : [], table('search-stations'),
       params.get('scope') === 'station' ? [] : table('catalog/lines')
     ]);
     return {
-      trains:trains.filter(t=>t.number.toLowerCase().startsWith(term))
-        .sort((a,b)=>tuple([a.number!==q,a.number.length,a.number,a.id],[b.number!==q,b.number.length,b.number,b.id]))
-        .slice(0,80),
+      trains:trains.map(t=>({t,rank:trainRank(t,upper)})).filter(x=>x.rank)
+        .sort((a,b)=>tuple(a.rank,b.rank)).slice(0,80).map(x=>x.t),
       stations:stations.filter(s=>s.name.includes(q)).sort((a,b)=>
         tuple([a.name!==q,a.name.length,a.name,!!a.sourceOnly,a.id],[b.name!==q,b.name.length,b.name,!!b.sourceOnly,b.id])).slice(0,30),
       lines:lines.filter(r=>names(r).some(s=>s.includes(term))).sort((a,b)=>tuple(lineRank(a,term),lineRank(b,term))).slice(0,20)
@@ -85,8 +96,8 @@ window.staticRailData = (() => {
     const value=row[field];
     if (value == null) return null;
     if (kind==='trains' && field==='name') {
-      const train=/^([A-Z]*)(\d+)$/.exec(value);
-      return train ? [train[1],Number(train[2])] : [value,0];
+      const train=/^([A-Z]*)(\d+)/.exec(value);
+      return train ? [train[1],Number(train[2]),value] : [value,0,value];
     }
     if (kind==='trains' && (field==='arrival' || field==='departure')) {
       const [h,m,s]=value.split(':').map(Number);

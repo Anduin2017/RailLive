@@ -45,6 +45,55 @@ class SnapshotRegression(unittest.TestCase):
             self.assertNotEqual(other['id'], 'OHH')
             self.assertFalse(other['hasTimetable'])
 
+    def test_multi_number_trains_search_station_and_trip(self):
+        with closing(sqlite3.connect(DB)) as db:
+            db.row_factory = sqlite3.Row
+            # 1. Dual-number G2412/G2409: secondary search, station-effective numbers, per-stop switch
+            found = Handler.query(db, '/api/search', {'q': ['G2409']})['trains']
+            self.assertEqual([t['id'] for t in found], ['39000G241204'])
+            self.assertEqual(found[0]['numbers'], ['G2412', 'G2409'])
+            slash = Handler.query(db, '/api/search', {'q': ['G2412/G2409']})['trains']
+            self.assertEqual([t['id'] for t in slash], ['39000G241204'])
+
+            trip = Handler.query(db, '/api/trip/39000G241204', {})
+            self.assertEqual(trip['numbers'], ['G2412', 'G2409'])
+            by_name = {s['name']: s['trainNumber'] for s in trip['stops']}
+            self.assertEqual(by_name['汉口'], 'G2412')
+            self.assertEqual(by_name['南京南'], 'G2409')
+            self.assertEqual(by_name['苏州'], 'G2409')
+
+            suzhou = Handler.query(db, '/api/station/SZH', {})
+            hankou = Handler.query(db, '/api/station/HKN', {})
+            self.assertEqual(next(t['number'] for t in suzhou['trains'] if t['id'] == '39000G241204'), 'G2409')
+            self.assertEqual(next(t['number'] for t in hankou['trains'] if t['id'] == '39000G241204'), 'G2412')
+
+            cat = Handler.query(db, '/api/catalog/trains', {'q': ['G2409']})['rows']
+            self.assertTrue(any(r['id'] == '39000G241204' and r['name'] == 'G2412/G2409' for r in cat))
+
+            # 2. Triple-number C6084/C6081/C6086
+            for code in ('C6084', 'C6081', 'C6086'):
+                hits = Handler.query(db, '/api/search', {'q': [code]})['trains']
+                self.assertTrue(any(t['id'] == '77000C608400' and t['numbers'] == ['C6084', 'C6081', 'C6086'] for t in hits))
+            c6084 = Handler.query(db, '/api/trip/77000C608400', {})
+            self.assertEqual((c6084['stops'][0]['name'], c6084['stops'][0]['trainNumber']), ('泸州', 'C6084'))
+            self.assertEqual(next(s['trainNumber'] for s in c6084['stops'] if s['name'] == '成都南'), 'C6081')
+            self.assertEqual(next(s['trainNumber'] for s in c6084['stops'] if s['name'] == '宜宾东'), 'C6086')
+            self.assertEqual((c6084['stops'][-1]['name'], c6084['stops'][-1]['trainNumber']), ('泸州', 'C6086'))
+
+            # 3. Non-monotonic Z55 -> Z58 -> Z55 plus Z58 collision with 7600000Z5801
+            z58_hits = Handler.query(db, '/api/search', {'q': ['Z58']})['trains']
+            self.assertTrue({'7600000Z5801', '2400000Z550Y'} <= {t['id'] for t in z58_hits})
+            z55 = Handler.query(db, '/api/trip/2400000Z550Y', {})
+            self.assertEqual(z55['numbers'], ['Z55', 'Z58'])
+            z_by_name = {s['name']: s['trainNumber'] for s in z55['stops']}
+            self.assertEqual((z_by_name['北京西'], z_by_name['广州白云'], z_by_name['茂名']), ('Z55', 'Z58', 'Z55'))
+            baiyun_id = next(s['id'] for s in z55['stops'] if s['name'] == '广州白云')
+            maoming_id = next(s['id'] for s in z55['stops'] if s['name'] == '茂名')
+            baiyun = Handler.query(db, '/api/station/' + baiyun_id, {})
+            maoming = Handler.query(db, '/api/station/' + maoming_id, {})
+            self.assertEqual(next(t['number'] for t in baiyun['trains'] if t['id'] == '2400000Z550Y'), 'Z58')
+            self.assertEqual(next(t['number'] for t in maoming['trains'] if t['id'] == '2400000Z550Y'), 'Z55')
+
     def test_long_distance_identity(self):
         day=date.fromisoformat(case_day()).toordinal()
         runs,calendar,names=timetable()

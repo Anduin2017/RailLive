@@ -1,4 +1,6 @@
 """Regression coverage for the GTFS input correction workflow."""
+import hashlib
+import json
 import sqlite3
 import sys
 from contextlib import closing
@@ -8,15 +10,16 @@ import unittest
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from build_from_source import apply_stop_time_corrections
-from snapshot.import_gtfs import repair_overnight_arrivals
+from build_from_source import apply_stop_time_corrections, apply_timetable_update
+from snapshot.import_gtfs import import_trip_numbers, repair_overnight_arrivals
 
 
 class SourceInputsTest(unittest.TestCase):
     def setUp(self):
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.feed = Path(scratch.name) / 'output_gtfs.zip'
+        self.root = Path(scratch.name)
+        self.feed = self.root / 'output_gtfs.zip'
         with zipfile.ZipFile(self.feed, 'w') as archive:
             archive.writestr('feed_info.txt', 'original metadata')
             archive.writestr('stop_times.txt',
@@ -45,6 +48,86 @@ class SourceInputsTest(unittest.TestCase):
         self.change['after'] = ['24:01:00', '24:02:00']
         with self.assertRaisesRegex(ValueError, 'chronological'):
             apply_stop_time_corrections(self.feed, [self.change])
+
+    def test_timetable_update_accepts_optional_train_numbers(self):
+        ref = self.root / 'gtfs-coordinates.reference.json'
+        ref.write_text('{}\n')
+        digest = hashlib.sha256(self.feed.read_bytes()).hexdigest()
+        supplement = self.root / '12306-timetable.zip'
+        with zipfile.ZipFile(supplement, 'w') as archive:
+            archive.writestr('source.json', json.dumps({'baseSha256': digest}))
+            archive.writestr('train_numbers.txt', 'trip_id,start_sequence,train_number\nT,1,G1\nT,2,G2\n')
+        apply_timetable_update(self.feed, supplement)
+        with zipfile.ZipFile(self.feed) as archive:
+            self.assertIn('train_numbers.txt', archive.namelist())
+            self.assertIn(b'T,2,G2', archive.read('train_numbers.txt'))
+
+        bad = self.root / 'bad-supplement.zip'
+        with zipfile.ZipFile(bad, 'w') as archive:
+            archive.writestr('source.json', json.dumps({'baseSha256': hashlib.sha256(self.feed.read_bytes()).hexdigest()}))
+            archive.writestr('unexpected.txt', 'x\n')
+        with self.assertRaisesRegex(ValueError, 'Unexpected GTFS table'):
+            apply_timetable_update(self.feed, bad)
+
+    def test_import_trip_numbers_supports_multi_and_non_monotonic(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.executescript("""
+                CREATE TABLE trips(id TEXT PRIMARY KEY, number TEXT COLLATE NOCASE);
+                CREATE TABLE times(trip TEXT, seq INTEGER, PRIMARY KEY(trip, seq));
+            """)
+            db.executemany('INSERT INTO trips VALUES (?, ?)', [
+                ('single', 'G1211'),
+                ('dual', 'G2412'),
+                ('triple', 'C6084'),
+                ('switchback', 'Z55'),
+            ])
+            db.executemany('INSERT INTO times VALUES (?, ?)', [
+                ('single', 1), ('single', 2),
+                ('dual', 1), ('dual', 2), ('dual', 3),
+                ('triple', 1), ('triple', 2), ('triple', 3),
+                ('switchback', 1), ('switchback', 2), ('switchback', 3),
+            ])
+            pack = self.root / 'numbers.zip'
+            with zipfile.ZipFile(pack, 'w') as archive:
+                archive.writestr(
+                    'train_numbers.txt',
+                    'trip_id,start_sequence,train_number\n'
+                    'dual,1,G2412\ndual,2,G2409\n'
+                    'triple,1,C6084\ntriple,2,C6081\ntriple,3,C6086\n'
+                    'switchback,1,Z55\nswitchback,2,Z58\nswitchback,3,Z55\n',
+                )
+            with zipfile.ZipFile(pack) as archive:
+                self.assertEqual(import_trip_numbers(db, archive), 3)
+
+            def active(trip, seq):
+                return db.execute(
+                    'SELECT number FROM trip_numbers WHERE trip=? AND seq<=? ORDER BY seq DESC LIMIT 1',
+                    (trip, seq),
+                ).fetchone()[0]
+
+            self.assertEqual(active('single', 2), 'G1211')
+            self.assertEqual([active('dual', s) for s in (1, 2, 3)], ['G2412', 'G2409', 'G2409'])
+            self.assertEqual([active('triple', s) for s in (1, 2, 3)], ['C6084', 'C6081', 'C6086'])
+            self.assertEqual([active('switchback', s) for s in (1, 2, 3)], ['Z55', 'Z58', 'Z55'])
+
+    def test_import_trip_numbers_rejects_bad_references(self):
+        for payload, pattern in [
+            ('trip_id,start_sequence,train_number\nT,1,G1\nT,9,G2\n', 'Unmatched'),
+            ('trip_id,start_sequence,train_number\nT,1,G2\n', 'Initial'),
+        ]:
+            with closing(sqlite3.connect(':memory:')) as db:
+                db.executescript("""
+                    CREATE TABLE trips(id TEXT PRIMARY KEY, number TEXT COLLATE NOCASE);
+                    CREATE TABLE times(trip TEXT, seq INTEGER, PRIMARY KEY(trip, seq));
+                    INSERT INTO trips VALUES ('T', 'G1');
+                    INSERT INTO times VALUES ('T', 1), ('T', 2);
+                """)
+                pack = self.root / 'bad-numbers.zip'
+                with zipfile.ZipFile(pack, 'w') as archive:
+                    archive.writestr('train_numbers.txt', payload)
+                with zipfile.ZipFile(pack) as archive:
+                    with self.assertRaisesRegex(ValueError, pattern):
+                        import_trip_numbers(db, archive)
 
     def test_overnight_arrivals_require_a_unique_day_offset(self):
         with closing(sqlite3.connect(':memory:')) as db:

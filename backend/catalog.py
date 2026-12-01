@@ -34,6 +34,11 @@ def seconds(value):
 
 
 def train_rows(db, metrics):
+    numbers_by_trip = defaultdict(list)
+    for trip_id, number in db.execute("SELECT trip, number FROM trip_numbers ORDER BY trip, seq"):
+        bucket = numbers_by_trip[trip_id]
+        if number not in bucket:
+            bucket.append(number)
     records = db.execute("""
         SELECT trips.id, trips.number, stops.name, times.arrival, times.departure
         FROM times JOIN trips ON trips.id=times.trip JOIN stops ON stops.id=times.station
@@ -42,13 +47,14 @@ def train_rows(db, metrics):
     for key, calls in groupby(records, key=lambda row: row["id"]):
         calls = list(calls)
         first, last = calls[0], calls[-1]
-        number = first["number"]
+        primary = first["number"]
+        name = "/".join(numbers_by_trip.get(key) or [primary])
         departure, arrival = first["departure"], last["arrival"]
         start, end = seconds(departure), seconds(arrival)
         duration = end - start if len(calls) > 1 and None not in (start, end) and end >= start else None
         distance, peak, fastest = metrics.get(key, (None, None, None))
-        prefix = re.match(r"[A-Z]+", number.upper())
-        yield dict(id=key, name=number, prefix=prefix[0] if prefix else "numeric",
+        prefix = re.match(r"[A-Z]+", primary.upper())
+        yield dict(id=key, name=name, prefix=prefix[0] if prefix else "numeric",
                    origin=first["name"], destination=last["name"], arrival=arrival, departure=departure,
                    duration=duration, stops=len(calls), distanceKm=distance, peakKmh=peak,
                    peakSection=[calls[fastest]["name"], calls[fastest+1]["name"]] if fastest is not None else None,
@@ -213,8 +219,8 @@ def make_catalog(database_path, original, facts, mapped_names, rail_type, graph)
             if kind == "trains" and field in {"arrival", "departure"}:
                 return seconds(value)
             if kind == "trains" and field == "name":
-                match = re.fullmatch(r"([A-Z]*)(\d+)", value)
-                return (match[1], int(match[2])) if match else (value, 0)
+                match = re.match(r"([A-Z]*)(\d+)", value)
+                return (match[1], int(match[2]), value) if match else (value, 0, value)
             if kind == "lines" and field in {"speed", "tracks"}:
                 pattern = r"(?<![0-9])([1-9][0-9]{1,2})(?![0-9])" if field == "speed" else r"\b([1-9]\d?)\b"
                 numbers = re.findall(pattern, str(value))
