@@ -29,6 +29,7 @@ STAGES = (
     'build_basemap_tiles', 'build_relations', 'region_live', 'station_symbols',
     'space_tiles', 'audit_live',
 )
+OPTIONAL_SUPPLEMENT_TABLES = frozenset({'train_numbers.txt'})
 
 
 def apply_timetable_update(feed, supplement):
@@ -40,12 +41,17 @@ def apply_timetable_update(feed, supplement):
             if hashlib.file_digest(source, 'sha256').hexdigest() != metadata['baseSha256']:
                 raise ValueError('Refresh the 12306 timetable supplement for this GTFS edition')
         with zipfile.ZipFile(feed) as base, zipfile.ZipFile(target, 'w') as output:
+            base_names = set(base.namelist())
             tables = set(update.namelist()) - {'source.json'}
-            if not tables <= set(base.namelist()):
+            if not tables <= base_names | OPTIONAL_SUPPLEMENT_TABLES:
                 raise ValueError('Unexpected GTFS table in the timetable supplement')
             for entry in base.infolist():
                 archive = update if entry.filename in tables else base
                 with archive.open(entry.filename) as src, output.open(entry, 'w') as dst:
+                    shutil.copyfileobj(src, dst)
+            for name in sorted(tables - base_names):
+                entry = update.getinfo(name)
+                with update.open(entry) as src, output.open(entry, 'w') as dst:
                     shutil.copyfileobj(src, dst)
     target.replace(feed)
     # Keep the publisher's coordinate CSV and checksum intact. The supplement

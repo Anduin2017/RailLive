@@ -245,7 +245,10 @@ td button{padding:1px 3px;max-width:100%;text-align:left}
 .journey-stops{list-style:none;margin:12px 0 0;padding:0}
 .journey-stops li:not([hidden]){display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #e3ece5;font-size:12px}
 .journey-stops time{color:#45675a}
+.journey-stop-name{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0}
 .journey-stops button{justify-self:start;padding:0;background:transparent;border:0;color:#204e40;text-align:left;font-weight:650}
+.train-number-change{display:inline-block;padding:1px 5px;border-radius:4px;background:#e6f2ec;color:#1d5848;font-size:11px;font-weight:600;line-height:1.4;white-space:nowrap}
+table .train-number-change{margin-left:6px;vertical-align:middle}
 .journey-stops span{color:#526b60}
 .journey-stops .upcoming span{font-weight:700;color:#24694d}
 .journey-stops .past :is(time,button,span){color:#67736e;font-weight:400}

@@ -38,6 +38,35 @@ TRIP_SUMMARY = """
 """
 
 
+def trip_number_segments(db, trip):
+    return [(row[0], row[1]) for row in db.execute(
+        "SELECT seq, number FROM trip_numbers WHERE trip=? ORDER BY seq", (trip,))]
+
+
+def trip_unique_numbers(segments, fallback):
+    numbers = list(dict.fromkeys(number for _, number in segments))
+    return numbers or [fallback]
+
+
+def trip_numbers_map(db, trips=None):
+    if trips is not None:
+        if not trips:
+            return {}
+        placeholders = ",".join("?" * len(trips))
+        rows = db.execute(
+            f"SELECT trip, number FROM trip_numbers WHERE trip IN ({placeholders}) ORDER BY trip, seq",
+            tuple(trips),
+        )
+    else:
+        rows = db.execute("SELECT trip, number FROM trip_numbers ORDER BY trip, seq")
+    result = {}
+    for trip, number in rows:
+        bucket = result.setdefault(trip, [])
+        if number not in bucket:
+            bucket.append(number)
+    return {trip: numbers for trip, numbers in result.items() if len(numbers) > 1}
+
+
 def rail_type(name, has_gtfs_stations):
     canonical = GRAPH.title.get(GRAPH.eid_for.get(name),name)
     for key in dict.fromkeys((canonical, name)):
@@ -127,7 +156,11 @@ def station_details(db, station):
     result["alternateCodes"] = [r[0] for r in db.execute(
         "SELECT alias FROM station_aliases WHERE station=? ORDER BY alias",(station,))]
     result["trains"] = [dict(train) for train in db.execute("""
-        SELECT t.id, t.number, t.service, visit.seq AS sequence, COALESCE(g.source_code,visit.station) AS timetableStationCode, origin.name AS origin, destination.name AS destination,
+        SELECT t.id,
+               COALESCE((SELECT tn.number FROM trip_numbers tn
+                         WHERE tn.trip=visit.trip AND tn.seq<=visit.seq
+                         ORDER BY tn.seq DESC LIMIT 1), t.number) AS number,
+               t.service, visit.seq AS sequence, COALESCE(g.source_code,visit.station) AS timetableStationCode, origin.name AS origin, destination.name AS destination,
                CASE WHEN visit.seq=first.seq THEN 'origin'
                     WHEN visit.seq=last.seq THEN 'terminal' ELSE 'through' END AS kind,
                CASE WHEN visit.seq<>first.seq THEN visit.arrival END AS arrival,
@@ -139,7 +172,7 @@ def station_details(db, station):
         JOIN times last ON last.trip=t.id AND last.seq=(SELECT max(seq) FROM times WHERE trip=t.id)
         JOIN stops origin ON origin.id=first.station
         JOIN stops destination ON destination.id=last.station
-        WHERE visit.station=? ORDER BY t.number, visit.seq
+        WHERE visit.station=? ORDER BY number, visit.seq, t.id
     """, (station,))]
     return result
 
@@ -364,10 +397,38 @@ class Handler(SimpleHTTPRequestHandler):
             if not term:
                 return {"trains": [], "stations": [], "lines": []}
             trains = []
-            if re.fullmatch(r"[A-Za-z0-9]+", term):
-                trains = [dict(row) for row in db.execute(
-                    TRIP_SUMMARY + "WHERE number LIKE ? ORDER BY number != ?, length(number), number, id LIMIT 80",
-                    (term + "%", term))]
+            if re.fullmatch(r"[A-Za-z0-9]+(?:/[A-Za-z0-9]+)*", term):
+                upper = term.upper()
+                best = {}
+                if "/" in term:
+                    lead = term.split("/", 1)[0]
+                    candidates = {row[0] for row in db.execute(
+                        "SELECT DISTINCT trip FROM trip_numbers WHERE number=?", (lead,))}
+                    for trip_id, nums in trip_numbers_map(db, list(candidates)).items():
+                        joined = "/".join(nums).upper()
+                        if joined.startswith(upper):
+                            best[trip_id] = (joined != upper, len(joined), joined, trip_id)
+                else:
+                    for trip_id, number in db.execute(
+                        "SELECT trip, number FROM trip_numbers WHERE number LIKE ?",
+                        (term + "%",),
+                    ):
+                        candidate = (number.upper() != upper, len(number), number.upper(), trip_id)
+                        if trip_id not in best or candidate < best[trip_id]:
+                            best[trip_id] = candidate
+                ranked = [trip_id for trip_id, _ in sorted(best.items(), key=lambda item: item[1])[:80]]
+                if ranked:
+                    placeholders = ",".join("?" * len(ranked))
+                    by_id = {
+                        row["id"]: dict(row)
+                        for row in db.execute(TRIP_SUMMARY + f"WHERE t.id IN ({placeholders})", ranked)
+                    }
+                    multi = trip_numbers_map(db, ranked)
+                    for trip_id in ranked:
+                        item = by_id[trip_id]
+                        if trip_id in multi:
+                            item["numbers"] = multi[trip_id]
+                        trains.append(item)
             stations = [dict(row) for row in db.execute(
                 "SELECT * FROM stops WHERE instr(name, ?) ORDER BY name != ?, length(name), name LIMIT 30",
                 (term, term))]
@@ -396,11 +457,22 @@ class Handler(SimpleHTTPRequestHandler):
             if row is None:
                 return None
             result = dict(row)
+            segments = trip_number_segments(db, trip)
+            numbers = trip_unique_numbers(segments, result["number"])
+            if len(numbers) > 1:
+                result["numbers"] = numbers
             result["stops"] = [dict(stop) for stop in db.execute(
                 """SELECT stops.*, seq, arrival, departure FROM times
                    JOIN stops ON stops.id=station WHERE trip=? ORDER BY seq""", (trip,))]
+            seg_index = 0
+            active_number = result["number"]
             for stop in result["stops"]:
                 annotate_position(stop,stop["id"])
+                if len(numbers) > 1:
+                    while seg_index < len(segments) and segments[seg_index][0] <= stop["seq"]:
+                        active_number = segments[seg_index][1]
+                        seg_index += 1
+                    stop["trainNumber"] = active_number
             result["snapshot"] = json.loads(db.execute("SELECT json FROM metadata").fetchone()[0])["feed_version"]
             result["dates"] = [record[0] for record in db.execute(
                 "SELECT date FROM dates WHERE service=? AND kind=1 ORDER BY date", (row["service"],))]

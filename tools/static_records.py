@@ -10,7 +10,7 @@ from pathlib import Path
 import sqlite3
 
 from server import (DB, GRAPH, Handler, RAIL_SELECTION, LINE_FACTS, CNRAIL_LINES,
-                    TRIP_SUMMARY, annotate_position, query_catalog)
+                    TRIP_SUMMARY, annotate_position, query_catalog, trip_numbers_map)
 from train_relations import TRACKS, overview, timetable
 from region_live import trip_display
 from station_statistics import station_line_attribution
@@ -70,7 +70,14 @@ def inventory(folder):
         stop = dict(row)
         annotate_position(stop, stop['id'])
         stops.append(stop)
-    records['search-trains'] = blob(folder, [dict(row) for row in db.execute(TRIP_SUMMARY + ' ORDER BY t.id')])
+    multi_numbers = trip_numbers_map(db)
+    search_trains = []
+    for row in db.execute(TRIP_SUMMARY + ' ORDER BY t.id'):
+        item = dict(row)
+        if item['id'] in multi_numbers:
+            item['numbers'] = multi_numbers[item['id']]
+        search_trains.append(item)
+    records['search-trains'] = blob(folder, search_trains)
     records['search-stations'] = blob(folder, stops + GRAPH.searchable)
     records['info'] = blob(folder, query('info'))
     runs, calendar, _ = timetable()

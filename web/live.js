@@ -100,7 +100,7 @@ const liveTimeline = (() => {
     for (const [index, run] of visible.entries()) {
       const daysAgo = Math.round((midnightMs - midnight(iso(run.start).slice(0,10))) / day);
       const relative = ['当日', '前一日', '前两日'][daysAgo];
-      const title = trip.number + ' · ' + (relative ? relative + '始发' : '始发班次');
+      const title = formatTrainNumbers(trip) + ' · ' + (relative ? relative + '始发' : '始发班次');
       const row = selected ? el('strong', title, host) : action(host, title, () => {
         if (!route.features.length) setRoute(trip);
         card.selected = run.key;
