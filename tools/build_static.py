@@ -102,11 +102,13 @@ def copy_assets(snapshot, site):
     feed = meta.get('feed_version', '')
     lastmod = meta.get('raillive_target_date') or (
         f'{feed[:4]}-{feed[4:6]}-{feed[6:]}' if len(feed) == 8 and feed.isdigit() else '')
-    sitemap = site / 'sitemap.xml'
-    if lastmod and sitemap.is_file():
-        sitemap.write_text(sitemap.read_text().replace(
-            '<changefreq>daily</changefreq>',
-            f'<lastmod>{lastmod}</lastmod>\n    <changefreq>daily</changefreq>', 1))
+    from seo_pages import write_static_pages
+    seo_stats = write_static_pages(site, lastmod=lastmod)
+    print(
+        f"生成 SEO 站线着陆页：{seo_stats['lines']} 条干线、{seo_stats['stations']} 座枢纽站，"
+        f"共 {seo_stats['urls']} 个 Sitemap URL（{seo_stats['bytes'] / 1024:.1f} KB）。",
+        flush=True,
+    )
     html = site / 'index.html'
     html.write_text(html.read_text().replace('<!-- static-data -->', '<script defer src="./static-data.js"></script>'))
 
