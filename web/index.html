@@ -13,14 +13,14 @@
   <script defer src="./vendor/mapbox-gl.js"></script>
   <script defer src="./station-stats.js?v=hourly-terms1"></script>
   <script defer src="./train-motion.js?v=motion2"></script>
-  <script defer src="./train-panel.js?v=multi-num1"></script>
+  <script defer src="./train-panel.js?v=show-trains1"></script>
   <script defer src="./space-time.js?v=1"></script>
-  <script defer src="./region-live.js?v=timeline-dock1"></script>
+  <script defer src="./region-live.js?v=show-trains1"></script>
   <script defer src="./live.js?v=multi-num1"></script>
   <script defer src="./station-board.js?v=valid-arrivals1"></script>
   <script defer src="./station-symbols.js?v=platform-scale2"></script>
   <script defer src="./openrailwaymap.js?v=pan1"></script>
-  <script defer src="./app.js?v=multi-num1"></script>
+  <script defer src="./app.js?v=show-trains1"></script>
   <script defer src="./catalog.js?v=nov25-classes1"></script>
 </head>
 <body>
@@ -176,7 +176,8 @@
         </label>
       </fieldset>
       <fieldset class="map-settings-switches">
-        <legend>列车标签</legend>
+        <legend>列车</legend>
+        <label><span>显示列车</span><input id="map-show-trains" type="checkbox" role="switch" checked></label>
         <label><span>显示下一站</span><input type="checkbox" role="switch" data-train-label="next" checked></label>
         <label><span>显示目的地</span><input type="checkbox" role="switch" data-train-label="destination"></label>
       </fieldset>
