@@ -1,4 +1,5 @@
 """Cross-check the shipped report, live endpoints and dated train identities."""
+from bisect import bisect_right
 import csv
 from datetime import date
 import json
@@ -11,11 +12,21 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[2] / 'build/app'))
 from audit_live import DAY, OUT, DAY_FIELDS, FIELDS
 from line_live import CORRIDORS, traffic_window
-from server import DB, Handler
+from server import DB, Handler, STATION_SCALES
 from snapshot_case import case_day
 from train_relations import timetable, ordered_schedule
 from region_live import INDEX
 from line_live import indexed_profile
+
+
+def profile_distance(curve, second):
+    times = [t for t, _ in curve]
+    idx = bisect_right(times, second) - 1
+    t0, d0 = curve[idx]
+    if second == t0:
+        return d0
+    t1, d1 = curve[idx + 1]
+    return d0 + (d1 - d0) * (second - t0) / (t1 - t0)
 
 
 class SnapshotRegression(unittest.TestCase):
@@ -133,6 +144,38 @@ class SnapshotRegression(unittest.TestCase):
                 self.assertLess(max(speeds),252)
             if (names[s],names[dest])==('济南西','南京南'):
                 self.assertGreater(max(speeds),250)
+
+    def test_station_scales_and_staged_approach(self):
+        # Mega-hubs > major regional stops > intermediate HSR stops > 2-platform small stops.
+        self.assertGreater(STATION_SCALES['AOH'], 0.90)  # 上海虹桥
+        self.assertGreater(STATION_SCALES['IZQ'], 0.90)  # 广州南
+        self.assertGreater(STATION_SCALES['SZH'], STATION_SCALES['KNH'])  # 苏州 > 昆山南
+        self.assertGreater(STATION_SCALES['KNH'], STATION_SCALES['OHH'])  # 昆山南 > 苏州北
+        self.assertGreater(STATION_SCALES['OHH'], STATION_SCALES['EXH'])  # 苏州北 > 丹阳北
+        self.assertLess(STATION_SCALES['AIH'], 0.25)     # 阳澄湖
+
+        with closing(sqlite3.connect(DB)) as db:
+            db.row_factory = sqlite3.Row
+            trip_data = Handler.query(db, '/api/trip/26000G121100', {})
+            scales_by_name = {s['name']: s['scale'] for s in trip_data['stops']}
+            self.assertEqual(scales_by_name['上海虹桥'], STATION_SCALES['AOH'])
+            self.assertEqual(scales_by_name['苏州北'], STATION_SCALES['OHH'])
+
+        # On G1211, approaching mega-hub terminal 上海虹桥 spends the last 3 minutes inside
+        # ~3.1 km throat crawl, whereas approaching intermediate 苏州北 is still >5.5 km out.
+        runs, _, names = timetable()
+        trip, (_, _, _, calls) = next((i, v) for i, v in runs.items() if v[0] == 'G1211')
+        curve, _, anchors = indexed_profile(trip)
+        by_dest = {names[calls[i][0]]: (calls[i][1], anchors[i]) for i in range(1, len(calls))}
+        suzhou_arr, suzhou_at = by_dest['苏州北']
+        hongqiao_arr, hongqiao_at = by_dest['上海虹桥']
+        rem_suzhou_3m = suzhou_at - profile_distance(curve, suzhou_arr - 180)
+        rem_hongqiao_3m = hongqiao_at - profile_distance(curve, hongqiao_arr - 180)
+        rem_hongqiao_2m = hongqiao_at - profile_distance(curve, hongqiao_arr - 120)
+        self.assertGreater(rem_suzhou_3m, 5500)
+        self.assertLess(rem_hongqiao_3m, 3300)
+        self.assertGreater(rem_hongqiao_3m, 2500)
+        self.assertLess(rem_hongqiao_2m, 2100)
 
     def test_corridor_entry_points(self):
         with closing(sqlite3.connect(DB)) as db:

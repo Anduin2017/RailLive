@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from train_relations import relations
 from railway_graph import load_graph
-from catalog import named_line_role, make_catalog
+from catalog import named_line_role, make_catalog, station_scales
 from station_statistics import station_line_attribution
 
 ROOT = Path(__file__).resolve().parent
@@ -23,11 +23,13 @@ CNRAIL_LINES = json.loads((ROOT / "data/cnrail-lines.json").read_text())
 RAIL_SELECTION = json.loads((ROOT / "map/rail-selection.json").read_text())
 RAIL_TRACKS = json.loads(gzip.decompress((ROOT / "map/rail-tracks.json.gz").read_bytes()))
 with closing(sqlite3.connect(DB)) as graph_db:
+    graph_db.row_factory = sqlite3.Row
     GRAPH = load_graph(graph_db, LINE_FACTS)
-for eid, feature in GRAPH.features.items():
-    title = GRAPH.title[eid]
-    if GRAPH.eid_for.get(title) == eid:
-        CNRAIL_LINES[title] = {**feature, "id": eid, "stations": feature.get("stations", [])}
+    for eid, feature in GRAPH.features.items():
+        title = GRAPH.title[eid]
+        if GRAPH.eid_for.get(title) == eid:
+            CNRAIL_LINES[title] = {**feature, "id": eid, "stations": feature.get("stations", [])}
+    STATION_SCALES = station_scales(graph_db, CNRAIL_LINES, GRAPH)
 TRIP_SUMMARY = """
     SELECT t.id, t.number, t.service,
         (SELECT name FROM times JOIN stops ON stops.id=station
@@ -65,6 +67,25 @@ def trip_numbers_map(db, trips=None):
         if number not in bucket:
             bucket.append(number)
     return {trip: numbers for trip, numbers in result.items() if len(numbers) > 1}
+
+
+def load_trip_stops(db, trip, primary_number):
+    segments = trip_number_segments(db, trip)
+    numbers = trip_unique_numbers(segments, primary_number)
+    stops = [dict(stop) for stop in db.execute(
+        """SELECT stops.*, seq, arrival, departure FROM times
+           JOIN stops ON stops.id=station WHERE trip=? ORDER BY seq""", (trip,))]
+    seg_index = 0
+    active_number = primary_number
+    for stop in stops:
+        annotate_position(stop, stop["id"])
+        stop["scale"] = STATION_SCALES.get(stop["id"], 0)
+        if len(numbers) > 1:
+            while seg_index < len(segments) and segments[seg_index][0] <= stop["seq"]:
+                active_number = segments[seg_index][1]
+                seg_index += 1
+            stop["trainNumber"] = active_number
+    return stops, numbers
 
 
 def rail_type(name, has_gtfs_stations):
@@ -457,22 +478,9 @@ class Handler(SimpleHTTPRequestHandler):
             if row is None:
                 return None
             result = dict(row)
-            segments = trip_number_segments(db, trip)
-            numbers = trip_unique_numbers(segments, result["number"])
+            result["stops"], numbers = load_trip_stops(db, trip, result["number"])
             if len(numbers) > 1:
                 result["numbers"] = numbers
-            result["stops"] = [dict(stop) for stop in db.execute(
-                """SELECT stops.*, seq, arrival, departure FROM times
-                   JOIN stops ON stops.id=station WHERE trip=? ORDER BY seq""", (trip,))]
-            seg_index = 0
-            active_number = result["number"]
-            for stop in result["stops"]:
-                annotate_position(stop,stop["id"])
-                if len(numbers) > 1:
-                    while seg_index < len(segments) and segments[seg_index][0] <= stop["seq"]:
-                        active_number = segments[seg_index][1]
-                        seg_index += 1
-                    stop["trainNumber"] = active_number
             result["snapshot"] = json.loads(db.execute("SELECT json FROM metadata").fetchone()[0])["feed_version"]
             result["dates"] = [record[0] for record in db.execute(
                 "SELECT date FROM dates WHERE service=? AND kind=1 ORDER BY date", (row["service"],))]
