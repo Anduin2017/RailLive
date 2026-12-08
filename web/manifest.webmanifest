@@ -1,0 +1,29 @@
+{
+  "name": "中国铁路实况 · RailLive",
+  "short_name": "铁路实况",
+  "description": "全国高铁、动车与普速列车实时位置推演地图，支持按车次、车站、铁路线路查询时刻表、运行径路与到发看板。",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#edf2ef",
+  "theme_color": "#236553",
+  "icons": [
+    {
+      "src": "./favicon-96x96.png",
+      "sizes": "96x96",
+      "type": "image/png"
+    },
+    {
+      "src": "./apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

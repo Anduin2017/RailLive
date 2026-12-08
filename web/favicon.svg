@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#266d5a"/>
+      <stop offset="100%" stop-color="#194a3e"/>
+    </linearGradient>
+    <clipPath id="body">
+      <rect x="17.6" y="10.8" width="36.8" height="43.6" rx="12.8"/>
+    </clipPath>
+  </defs>
+  <rect x="2.4" y="2.4" width="67.2" height="67.2" rx="15.6" fill="url(#bg)"/>
+  <rect x="16.8" y="59.2" width="38.4" height="2.4" rx="1" fill="#b4d4c6" fill-opacity=".75"/>
+  <rect x="13.6" y="63.6" width="44.8" height="2.4" rx="1" fill="#b4d4c6" fill-opacity=".75"/>
+  <polygon points="25,54.8 28.2,54.8 21.8,67.6 18.2,67.6" fill="#d4e9df" fill-opacity=".92"/>
+  <polygon points="43.8,54.8 47,54.8 53.8,67.6 50.2,67.6" fill="#d4e9df" fill-opacity=".92"/>
+  <rect x="17.6" y="10.8" width="36.8" height="43.6" rx="12.8" fill="#fafcfa"/>
+  <rect x="19.6" y="47.6" width="32.8" height="6.8" rx="4.8" fill="#e0eae4"/>
+  <polygon points="17.6,35.4 36,38.2 54.4,35.4 54.4,39.2 36,42 17.6,39.2" fill="#bf2949" clip-path="url(#body)"/>
+  <rect x="22.2" y="17.6" width="27.6" height="12.8" rx="5.4" fill="#183d35"/>
+  <rect x="25.2" y="19.4" width="21.6" height="1.8" rx=".9" fill="#4c8676" fill-opacity=".65"/>
+  <rect x="32.6" y="45.2" width="6.8" height="5.2" rx="2.2" fill="#236553"/>
+  <rect x="21.6" y="41.8" width="6.6" height="3" rx="1.5" fill="#ffcc4d"/>
+  <rect x="43.8" y="41.8" width="6.6" height="3" rx="1.5" fill="#ffcc4d"/>
+</svg>

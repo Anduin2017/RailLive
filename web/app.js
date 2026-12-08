@@ -15,6 +15,29 @@ const coordinateFit = {
   yx: 0.000009795, yy: 1.012049241, y0: 1.113596968
 };
 let panelVersion = 0;
+const defaultPageTitle = document.title;
+const pageBrandSuffix = ' · 中国铁路实况';
+const shareQueryKeys = ['train', 'trip', 'date', 'station', 'line', 'q'];
+
+function hasSelectionParam(params) {
+  return ['trip', 'train', 'station', 'line', 'q'].some(key => params.get(key)?.trim());
+}
+
+function syncShareState(selection = null, title = defaultPageTitle) {
+  document.title = title || defaultPageTitle;
+  try {
+    const url = new URL(location.href);
+    for (const key of shareQueryKeys) url.searchParams.delete(key);
+    if (selection) {
+      for (const [key, value] of Object.entries(selection)) {
+        if (value) url.searchParams.set(key, value);
+      }
+    }
+    if (url.href !== location.href) history.replaceState(null, '', url);
+  } catch {
+    // Keep panel rendering functional even in restricted URL contexts.
+  }
+}
 let route = {type: 'FeatureCollection', features: []};
 let selectedStation = null;
 const emptyStation = {type:'FeatureCollection',features:[]};
@@ -664,7 +687,7 @@ function setupBasemaps(layers, scenerySource) {
   showOffline(baseMode);
 }
 
-function setRoute(trip) {
+function setRoute(trip, focusView = followView.trip) {
   const stops = trip.stops.map((stop, index) => ({...stop, number: index + 1,
     position: trip.matchedPath?.stops[index].at != null
       ? toMapCoordinates(trip.matchedPath.path.point(trip.matchedPath.stops[index].at))
@@ -701,7 +724,7 @@ function setRoute(trip) {
       geometry: {type: 'Point', coordinates: stop.position}});
   }
   refreshRoute();
-  if (map && (trip.liveLine==='catalog' || followView.trip) && trip.liveLine!=='region' && line.length) {
+  if (map && (trip.liveLine==='catalog' || focusView) && trip.liveLine!=='region' && line.length) {
     const bounds = line.concat(stops.map(stop=>stop.position)).reduce((box, point) => box.extend(point), new mapboxgl.LngLatBounds());
     fit(bounds);
   }
@@ -742,9 +765,43 @@ function formatDuration(elapsed) {
   ].filter(Boolean).join(' ');
 }
 
-function section(text) {
+function section(text, shareable = false) {
   panel.replaceChildren();
-  el('h2', text, panel);
+  if (!shareable) {
+    syncShareState(null);
+    el('h2', text, panel);
+    return;
+  }
+  const heading = el('div', null, panel, 'panel-heading');
+  el('h2', text, heading);
+  const share = action(heading, '分享', async () => {
+    const shareUrl = location.href;
+    let copied = false;
+    try {
+      await navigator.clipboard?.writeText(shareUrl);
+      copied = Boolean(navigator.clipboard);
+    } catch {}
+    if (!copied) {
+      const input = document.createElement('textarea');
+      input.value = shareUrl;
+      input.setAttribute('readonly', '');
+      input.style.position = 'fixed';
+      input.style.opacity = '0';
+      document.body.append(input);
+      input.select();
+      try { copied = document.execCommand('copy'); } catch {}
+      input.remove();
+    }
+    share.textContent = copied ? '已复制' : '复制失败';
+    share.dataset.copied = String(copied);
+    clearTimeout(share._resetTimer);
+    share._resetTimer = setTimeout(() => {
+      share.textContent = '分享';
+      delete share.dataset.copied;
+    }, 1800);
+  }, 'share-link');
+  share.title = '复制当前深链';
+  share.setAttribute('aria-label', `复制 ${text} 的分享链接`);
 }
 
 function loadingIndicator() {
@@ -765,6 +822,7 @@ async function updatePanel(load, render, view = 'info') {
     if (version === panelVersion) render(result);
   } catch (error) {
     if (version === panelVersion) {
+      syncShareState(null);
       panel.replaceChildren(el('p', `读取失败（${error.message}）`));
     }
   }
@@ -791,18 +849,21 @@ function formatTrainNumbers(train) {
   return trainNumbers(train).join('/');
 }
 
-function showTrip(id, serviceDate, liveLine=false) {
+function showTrip(id, serviceDate, liveLine=false, focusView=followView.trip) {
   return updatePanel(async () => {
     const key=encodeURIComponent(id);
     const [trip,displayLegs]=await Promise.all([get('/api/trip/'+key),get('/api/region-live?trip='+key)]);
     return {...trip,displayLegs};
   }, trip => {
-    section(formatTrainNumbers(trip));
+    const label = formatTrainNumbers(trip);
+    const endpoints = [trip.origin, trip.destination].filter(Boolean).join(' → ');
+    syncShareState({train: label}, `${label}${endpoints ? `（${endpoints}）` : ''}${pageBrandSuffix}`);
+    section(label, true);
     trip.liveLine=liveLine;
-    el('p', [trip.origin, trip.destination].filter(Boolean).join(' → '), panel);
+    el('p', endpoints, panel);
     if (trip.inferredLegs || trip.displayLegs.length) el('small','轨迹可能和实际不符，仅供参考。',panel,'meta');
     trip.matchedPath = matchTrainPath(trip);
-    setRoute(trip);
+    setRoute(trip, focusView);
     liveTimeline.attachTrip(trip, el('div', null, panel), serviceDate);
     const duration = tripDuration(trip.stops);
     if (duration) {
@@ -907,7 +968,7 @@ function formatMainTracks(value) {
 }
 
 function showLine(name, origin = '', station = null, focusView = followView.line) {
-  clearMapSelection();
+  clearMapSelection(false);
   const fetchLine = (id, from = '') => get('/api/line/' + encodeURIComponent(id) + (from ? '?from=' + from : ''));
   return updatePanel(async () => {
     const line = await fetchLine(name, origin);
@@ -923,7 +984,11 @@ function showLine(name, origin = '', station = null, focusView = followView.line
     }
     return line;
   }, line => {
-    section(line.name);
+    if (!line.mapUnresolved) {
+      const shareKey = line.missingEid && /^[0-9a-f]{32}$/.test(name) ? name : line.name;
+      syncShareState({line: shareKey}, `${line.name}${pageBrandSuffix}`);
+    }
+    section(line.name, !line.mapUnresolved);
     if (!line.points?.length) setLineRoute(line, []);
     if (line.mapUnresolved) {
       if (focusView && line.mapBounds) fit(line.mapBounds);
@@ -1181,7 +1246,10 @@ function stationTrainList(trains, body, initialKind = 'all') {
 }
 
 function renderStation(station) {
-  section(station.name);
+  const stationTitle = station.name.endsWith('站') ? station.name : `${station.name}站`;
+  const shareKey = station.hasTimetable ? station.name : (station.kid || station.id);
+  syncShareState({station: shareKey}, `${stationTitle}${pageBrandSuffix}`);
+  section(station.name, true);
   openStationBoard(station);
   if (station.sourceStale) el('p', '原站刷新失败，当前展示上一次成功取得的站卡。', panel, 'meta');
   if (station.pinyin) el('p', station.pinyin, panel, 'station-pinyin');
@@ -1245,7 +1313,7 @@ function renderStation(station) {
 }
 
 function showStation(id, focusView = followView.station) {
-  clearMapSelection();
+  clearMapSelection(false);
   return updatePanel(() => get('/api/station/' + encodeURIComponent(id)), station => {
     renderStation(station);
     const center=station.mapPosition || (hasPosition(station) && toMapCoordinates([station.lon, station.lat]));
@@ -1332,7 +1400,8 @@ function search(term, stationPosition) {
 }
 
 form.onsubmit = event => { event.preventDefault(); search(query.value); };
-function clearMapSelection() {
+function clearMapSelection(resetShare = true) {
+  if (resetShare) syncShareState(null);
   setPanelWindow('closed');
   if (!panel.hasChildNodes() && !selectedStation && !route.features.length) return;
   map?.stop();
@@ -1388,6 +1457,105 @@ function bindMiddleButtonCamera(map) {
   });
   canvas.addEventListener('lostpointercapture',()=>{ gesture=null; });
   canvas.addEventListener('auxclick',event=>{ if (event.button===1) event.preventDefault(); });
+}
+
+async function openSelectionFromParams(params, focusView) {
+  const rawDate = params.get('date')?.trim();
+  const serviceDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || '') ? rawDate : undefined;
+  const tripParam = params.get('trip')?.trim();
+  if (tripParam) {
+    try {
+      await get('/api/trip/' + encodeURIComponent(tripParam));
+      await showTrip(tripParam, serviceDate, false, focusView);
+      return;
+    } catch {}
+    if (focusView) fit(national);
+    search(tripParam);
+    return;
+  }
+  const trainParam = params.get('train')?.trim();
+  if (trainParam) {
+    try {
+      const results = await get('/api/search?' + new URLSearchParams({q: trainParam}));
+      const upper = trainParam.toUpperCase();
+      const exact = results.trains.filter(train =>
+        formatTrainNumbers(train).toUpperCase() === upper ||
+        trainNumbers(train).some(num => num.toUpperCase() === upper));
+      if (exact.length) {
+        const chosen = exact.find(train => train.id.includes('-day')) || exact[0];
+        await showTrip(chosen.id, serviceDate, false, focusView);
+        return;
+      }
+    } catch {}
+    try {
+      await get('/api/trip/' + encodeURIComponent(trainParam));
+      await showTrip(trainParam, serviceDate, false, focusView);
+      return;
+    } catch {}
+    if (focusView) fit(national);
+    search(trainParam);
+    return;
+  }
+  const stationParam = params.get('station')?.trim();
+  if (stationParam) {
+    if (/^[A-Za-z0-9_-]+$/.test(stationParam)) {
+      const candidate = /^[a-z]{3}$/i.test(stationParam) ? stationParam.toUpperCase() : stationParam;
+      try {
+        await get('/api/station/' + encodeURIComponent(candidate));
+        await showStation(candidate, focusView);
+        return;
+      } catch {}
+    }
+    try {
+      const stripped = stationParam.length > 2 && stationParam.endsWith('站')
+        ? stationParam.slice(0, -1) : stationParam;
+      const results = await get('/api/search?' + new URLSearchParams({q: stripped, scope: 'station'}));
+      const match = results.stations.find(s => s.name === stationParam)
+        || results.stations.find(s => s.name === stripped);
+      if (match) {
+        await showStation(match.id, focusView);
+        return;
+      }
+    } catch {}
+    if (focusView) fit(national);
+    search(stationParam);
+    return;
+  }
+  const lineParam = params.get('line')?.trim();
+  if (lineParam) {
+    const candidates = [lineParam];
+    if (lineParam.endsWith('高铁')) candidates.push(lineParam.slice(0, -2) + '高速线', lineParam.slice(0, -2) + '高速');
+    else if (lineParam.endsWith('高速铁路')) candidates.push(lineParam.slice(0, -4) + '高速线');
+    for (const candidate of candidates) {
+      try {
+        const direct = await get('/api/line/' + encodeURIComponent(candidate));
+        if (direct && (direct.points?.length || direct.tracks?.length || direct.mapBounds || direct.candidates?.length)) {
+          await showLine(candidate, '', null, focusView);
+          return;
+        }
+      } catch {}
+    }
+    for (const candidate of candidates) {
+      try {
+        const results = await get('/api/search?' + new URLSearchParams({q: candidate}));
+        const lower = candidate.toLowerCase();
+        const match = results.lines.find(l =>
+          [l.name, ...(l.aliases || [])].some(name => name.toLowerCase() === lower)) || results.lines[0];
+        if (match) {
+          await showLine(match.id, '', null, focusView);
+          return;
+        }
+      } catch {}
+    }
+    if (focusView) fit(national);
+    search(lineParam);
+    return;
+  }
+  const queryParam = params.get('q')?.trim();
+  if (queryParam) {
+    if (focusView) fit(national);
+    search(queryParam);
+  }
 }
 
 async function start() {
@@ -1485,14 +1653,22 @@ async function start() {
     refreshRoute();
     const params = new URLSearchParams(location.search);
     const view = params.get('view')?.split(',').map(Number);
-    if (view?.length===3 && view.every(Number.isFinite) && Math.abs(view[0])<=180 &&
-        Math.abs(view[1])<=80 && view[2]>=2 && view[2]<=15) {
+    const hasExplicitView = view?.length===3 && view.every(Number.isFinite) && Math.abs(view[0])<=180 &&
+        Math.abs(view[1])<=80 && view[2]>=2 && view[2]<=15;
+    const hasDeepLink = hasSelectionParam(params);
+    if (hasExplicitView) {
       map.jumpTo({center:toMapCoordinates(view),zoom:view[2]});
-    } else if (!selectedStation && !route.features.length) fit(national);
+    } else if (!hasDeepLink && !selectedStation && !route.features.length) fit(national);
     if (params.get('basemap')==='openrailwaymap') {
       railButton.click();
       ormButton.click();
     }
+    if (hasDeepLink) void openSelectionFromParams(params, !hasExplicitView);
+    window.addEventListener('popstate', () => {
+      const current = new URLSearchParams(location.search);
+      if (hasSelectionParam(current)) void openSelectionFromParams(current, true);
+      else clearMapSelection();
+    });
     liveTimeline.refreshPausedMap();
   });
   let dragged = false;

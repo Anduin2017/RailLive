@@ -1,11 +1,13 @@
 """Compile a complete static railway site from a prepared snapshot."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import closing
 import json
 import multiprocessing
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import sys
 import tempfile
 
@@ -31,8 +33,6 @@ def build(snapshot, output, jobs):
         from region_live import verify
         from build_relations import fingerprint
         from train_relations import TRACKS
-        import sqlite3
-        from contextlib import closing
         verify_packaged_snapshot()
         verify()
         with closing(sqlite3.connect(TRACKS.as_uri() + '?mode=ro', uri=True)) as db:
@@ -97,6 +97,16 @@ def copy_assets(snapshot, site):
     notices = (ROOT / 'THIRD_PARTY.md').read_text().replace('web/vendor/', 'vendor/')
     (site / 'THIRD_PARTY.md').write_text(notices)
     shutil.copytree(ROOT / 'licenses', site / 'licenses')
+    with closing(sqlite3.connect((snapshot / 'data/trains.sqlite').as_uri() + '?mode=ro', uri=True)) as db:
+        meta = json.loads(db.execute('SELECT json FROM metadata').fetchone()[0])
+    feed = meta.get('feed_version', '')
+    lastmod = meta.get('raillive_target_date') or (
+        f'{feed[:4]}-{feed[4:6]}-{feed[6:]}' if len(feed) == 8 and feed.isdigit() else '')
+    sitemap = site / 'sitemap.xml'
+    if lastmod and sitemap.is_file():
+        sitemap.write_text(sitemap.read_text().replace(
+            '<changefreq>daily</changefreq>',
+            f'<lastmod>{lastmod}</lastmod>\n    <changefreq>daily</changefreq>', 1))
     html = site / 'index.html'
     html.write_text(html.read_text().replace('<!-- static-data -->', '<script defer src="./static-data.js"></script>'))
 
