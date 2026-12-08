@@ -36,6 +36,10 @@ button:focus-visible,input:focus-visible{outline:2px solid #236553;outline-offse
 .searchbox button{background:#236553;color:white;padding:6px 12px}
 #panel{border-top:1px solid #e1e8df;min-height:0;overflow:auto;overscroll-behavior:contain;flex:1;padding:12px 16px}
 h2{font-size:18px;margin:5px 0 6px}
+.panel-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:3px 0 6px}
+.panel-heading h2{margin:0;min-width:0;overflow-wrap:anywhere}
+.share-link{flex:none;padding:3px 9px;font-size:12px;font-weight:600;white-space:nowrap}
+.share-link[data-copied=true]{background:#236553;border-color:#236553;color:#fff}
 h3{font-size:13px;margin:14px 0 7px;color:#465d52}
 p,.meta{font-size:13px;line-height:1.55;color:#46584e}
 .result{display:block;text-align:left;width:100%;background:white;margin-bottom:6px;padding:7px 9px}

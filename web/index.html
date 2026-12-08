@@ -4,15 +4,83 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.maps.eox.at; connect-src 'self' blob: https://tiles.maps.eox.at https://tiles.openrailwaymap.org">
-  <title>中国铁路实况</title>
-  <link rel="icon" href="data:,">
+  <title>中国铁路实况 · RailLive — 全国高铁与普速列车实时位置推演地图</title>
+  <meta name="description" content="在全国铁路地图上按北京时间实时推演高铁、动车与普速列车位置和速度。支持搜索 1.7 万余个车次号、3,200 余座车站与铁路线路，查看列车运行径路、完整时刻表、交会关系与车站实时到发看板。">
+  <meta name="theme-color" content="#236553">
+  <link rel="canonical" href="https://raillive.anduinlab.com/">
+  <link rel="icon" href="./favicon.ico" sizes="48x48">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="icon" type="image/png" href="./favicon-96x96.png" sizes="96x96">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" sizes="180x180">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:site_name" content="中国铁路实况 · RailLive">
+  <meta property="og:title" content="中国铁路实况 · RailLive — 全国高铁与普速列车实时位置推演地图">
+  <meta property="og:description" content="在全国铁路地图上按北京时间实时推演高铁、动车与普速列车位置和速度，查询全国车次时刻表、铁路线路与车站到发看板。">
+  <meta property="og:url" content="https://raillive.anduinlab.com/">
+  <meta property="og:image" content="https://raillive.anduinlab.com/og-cover.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="中国铁路实况地图界面：展示列车实时推算速度、全程停站时刻表与周边铁路车流">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="中国铁路实况 · RailLive — 全国高铁与普速列车实时位置推演地图">
+  <meta name="twitter:description" content="在全国铁路地图上按北京时间实时推演高铁、动车与普速列车位置和速度，查询全国车次时刻表、铁路线路与车站到发看板。">
+  <meta name="twitter:image" content="https://raillive.anduinlab.com/og-cover.jpg">
+  <meta name="twitter:image:alt" content="中国铁路实况地图界面：展示列车实时推算速度、全程停站时刻表与周边铁路车流">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://raillive.anduinlab.com/#website",
+        "url": "https://raillive.anduinlab.com/",
+        "name": "中国铁路实况",
+        "alternateName": "RailLive",
+        "inLanguage": "zh-CN",
+        "description": "全国高铁、动车与普速列车实时位置推演地图，支持按车次、车站、铁路线路查询时刻表、运行径路与到发看板。",
+        "potentialAction": {
+          "@type": "SearchAction",
+          "target": {
+            "@type": "EntryPoint",
+            "urlTemplate": "https://raillive.anduinlab.com/?q={search_term_string}"
+          },
+          "query-input": "required name=search_term_string"
+        }
+      },
+      {
+        "@type": "WebApplication",
+        "@id": "https://raillive.anduinlab.com/#app",
+        "name": "中国铁路实况 · RailLive",
+        "url": "https://raillive.anduinlab.com/",
+        "image": "https://raillive.anduinlab.com/og-cover.jpg",
+        "applicationCategory": "TravelApplication",
+        "operatingSystem": "Any",
+        "inLanguage": "zh-CN",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "CNY"
+        },
+        "author": {
+          "@type": "Person",
+          "name": "Anduin Xue",
+          "url": "https://github.com/Anduin2017"
+        }
+      }
+    ]
+  }
+  </script>
   <link rel="stylesheet" href="./vendor/mapbox-gl.css">
-  <link rel="stylesheet" href="./app.css?v=multi-num1">
+  <link rel="stylesheet" href="./app.css?v=seo-share1">
   <link rel="stylesheet" href="./catalog.css?v=metric-help1">
   <!-- static-data -->
   <script defer src="./vendor/mapbox-gl.js"></script>
   <script defer src="./station-stats.js?v=hourly-terms1"></script>
-  <script defer src="./train-motion.js?v=motion3"></script>
+  <script defer src="./train-motion.js?v=approach1"></script>
   <script defer src="./train-panel.js?v=show-trains1"></script>
   <script defer src="./space-time.js?v=1"></script>
   <script defer src="./region-live.js?v=show-trains1"></script>
@@ -20,7 +88,7 @@
   <script defer src="./station-board.js?v=valid-arrivals1"></script>
   <script defer src="./station-symbols.js?v=platform-scale2"></script>
   <script defer src="./openrailwaymap.js?v=pan1"></script>
-  <script defer src="./app.js?v=show-trains1"></script>
+  <script defer src="./app.js?v=seo-share1"></script>
   <script defer src="./catalog.js?v=nov25-classes1"></script>
 </head>
 <body>
