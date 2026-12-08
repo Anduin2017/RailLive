@@ -6,6 +6,10 @@ const spaceTime = (() => {
   const stats = {received:0, speculative:0, usedPrefetch:0, evictedUnused:0, peakBytes:0, bytes:0, loads:0};
   const imminentPriority=.01;
   const budget = 48 * 1024 * 1024;
+  const dayMs = 86400000;
+  const beijingOffset = 8 * 3600000;
+  const cycleDays = 28;
+  const cycleMs = cycleDays * dayMs;
   const previous=new Map(), attempted=new Set();
   let manifest, catalog, boot, base, changed=0, notify, raf=0, plan=[], visible=[];
   let desired=new Set(), nextUpdate=0, latency=250, previousCenter, pan=[0,0], assembled, lastPlan='';
@@ -13,6 +17,42 @@ const spaceTime = (() => {
   const refresh = () => {
     if (!raf) raf=requestAnimationFrame(()=>{raf=0;notify?.();});
   };
+  const formatBeijingDate = ms => new Date(ms + beijingOffset).toISOString().slice(0, 10);
+  const parseBeijingMidnight = date => Date.parse(date + 'T00:00:00+08:00');
+
+  function buildHorizonInfo(baseMs, horizonDay) {
+    if (horizonDay === null) return null;
+    const horizonMs = baseMs + horizonDay * dayMs;
+    const windowStartMs = horizonMs - (cycleDays - 1) * dayMs;
+    const horizonDate = formatBeijingDate(horizonMs);
+    const windowStartDate = formatBeijingDate(windowStartMs);
+    return {
+      cycleDays,
+      cycleMs,
+      horizonDay,
+      horizonMs,
+      windowStartMs,
+      horizonDate,
+      windowStartDate,
+      horizonCompact: horizonDate.replaceAll('-', ''),
+      windowStartCompact: windowStartDate.replaceAll('-', ''),
+      projectMidnight(ms) {
+        if (ms <= horizonMs) return ms;
+        return ms - cycleMs * Math.ceil((ms - horizonMs) / cycleMs);
+      },
+      projectDate(date) {
+        if (date <= horizonDate) return date;
+        const ms = parseBeijingMidnight(date);
+        if (!Number.isFinite(ms) || ms <= horizonMs) return date;
+        return formatBeijingDate(ms - cycleMs * Math.ceil((ms - horizonMs) / cycleMs));
+      }
+    };
+  }
+
+  function projectDay(d) {
+    if (!catalog || catalog.horizonDay === null || d <= catalog.horizonDay) return d;
+    return d - cycleDays * Math.ceil((d - catalog.horizonDay) / cycleDays);
+  }
 
   async function read(url,signal) {
     const res=await fetch(url,{signal});
@@ -42,14 +82,35 @@ const spaceTime = (() => {
       manifest=await r.json();
       base='./space-time/'+manifest.version+'/';
       catalog=(await read(base+'catalog.gz')).data;
-      catalog.base=Date.parse(catalog.base+'T00:00:00+08:00');
+      catalog.base=parseBeijingMidnight(catalog.base);
       catalog.days=new Set();
       catalog.geo=new Set(catalog.homes);
-      for (const [service,days] of Object.entries(catalog.services)) {
-        catalog.services[service]=new Set(days);
-        for(const d of days) catalog.days.add(d);
+      const serviceWeight=new Map();
+      for (const [,service] of Object.values(catalog.runs)) {
+        const key=String(service);
+        serviceWeight.set(key,(serviceWeight.get(key)||0)+1);
       }
+      const dailyRuns=new Map();
+      let minDay=Infinity, peakRuns=0;
+      for (const [service,days] of Object.entries(catalog.services)) {
+        const weight=serviceWeight.get(service)||1;
+        catalog.services[service]=new Set(days);
+        for(const d of days) {
+          catalog.days.add(d);
+          if (d<minDay) minDay=d;
+          const total=(dailyRuns.get(d)||0)+weight;
+          dailyRuns.set(d,total);
+          if (total>peakRuns) peakRuns=total;
+        }
+      }
+      let horizonDay=-Infinity;
+      for (const [d,total] of dailyRuns) {
+        if (total>=peakRuns*0.5 && d>horizonDay) horizonDay=d;
+      }
+      catalog.horizonDay=Number.isFinite(horizonDay) && horizonDay-minDay>=cycleDays-1 ? horizonDay : null;
+      catalog.horizonInfo=buildHorizonInfo(catalog.base,catalog.horizonDay);
       refresh();
+      if (typeof liveTimeline!=='undefined') liveTimeline.refreshCalendar?.();
     })().catch(()=>{setTimeout(()=>{boot=null;init();},2000)});
     return boot;
   }
@@ -203,7 +264,7 @@ const spaceTime = (() => {
     notify=callback;
     if(!catalog){init();return null;}
     schedule(time,b,rate);
-    const day=Math.floor((time-catalog.base)/86400000);
+    const day=Math.floor((time-catalog.base)/dayMs);
     const tag=[lastPlan,changed,day].join('|');
     if(assembled?.key===tag && assembled.complete)return assembled;
     const seen=new Set(), dates=new Map(), runs=[],display=[],stationCalls=[];
@@ -230,10 +291,11 @@ const spaceTime = (() => {
       for(const row of record.tile.data) {
         const [type,id,offset]=row, [number,service,start,end,destination]=catalog.runs[id];
         const serviceDay=record.day-offset;
-        if(!catalog.services[service].has(serviceDay))continue;
+        const effectiveDay=projectDay(serviceDay);
+        if(!catalog.services[service].has(effectiveDay))continue;
         const instance=[type,id,serviceDay,type?row[3]:''].join('/');
         if(seen.has(instance))continue;
-        const midnight=catalog.base+serviceDay*86400000;
+        const midnight=catalog.base+serviceDay*dayMs;
         if(!dates.has(serviceDay))dates.set(serviceDay,liveTimeline.iso(midnight).slice(0,10));
         const run={id,number,midnight,day:dates.get(serviceDay),start,end,destination};
         const sec=(time-midnight)/1000;
@@ -265,8 +327,11 @@ const spaceTime = (() => {
     stats.peakPreparedPoints=Math.max(stats.peakPreparedPoints||0,[...runs,...display].reduce((n,r)=>n+r.path.length,0));
     if(!ready && visible.length && !runs.length && !display.length && !stationCalls.length)return null;
     const modeled=new Set(runs.map(r=>r.id+'/'+r.day));
+    const effectiveViewDay=projectDay(day);
+    const extended=catalog.horizonDay!==null && day>catalog.horizonDay;
     assembled={key:tag,runs,display,stationCalls:stationCalls.filter(r=>r.origin||r.terminal||!modeled.has(r.id+'/'+r.day)),
-      covered:catalog.days.has(day)||runs.length||display.length||stationCalls.length,
+      covered:catalog.days.has(effectiveViewDay)||runs.length||display.length||stationCalls.length,
+      extended,
       complete:ready===visible.length};
     return assembled;
   }
@@ -276,5 +341,5 @@ const spaceTime = (() => {
   }
   // Fetch version and calendar while the base map initializes.
   init();
-  return {windowAt,reset,stats,get outdated(){return outdated;}};
+  return {windowAt,reset,stats,horizon(){return catalog?.horizonInfo || null;},get outdated(){return outdated;}};
 })();
