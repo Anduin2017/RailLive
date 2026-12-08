@@ -84,7 +84,27 @@ function motionSections(path, lines) {
   return sections;
 }
 
-function motionLeg(start, end, duration, sections, fast) {
+// Diverging turnout and throat approach cap scaled by train class and destination size.
+// High-speed turnouts (No. 18) allow 80 km/h while conventional turnouts (No. 12) allow 45 km/h;
+// large multi-yard hubs add longer ladder tracks and lower effective throat speed.
+function approachProfile(number, scale = 0, terminal = false) {
+  const s = Math.max(0, Math.min(1, Number(scale) || 0));
+  let speedKmh, length;
+  if (/^[GC]/i.test(number)) {
+    speedKmh = 80 - 15 * s * s;
+    length = 700 + 2500 * Math.pow(s, 1.5);
+  } else if (/^D/i.test(number)) {
+    speedKmh = 75 - 15 * s * s;
+    length = 650 + 2350 * Math.pow(s, 1.5);
+  } else {
+    speedKmh = 45 - 10 * s * s;
+    length = 500 + 1700 * Math.pow(s, 1.5);
+  }
+  if (terminal) length *= 1.15;
+  return {speed: speedKmh / 3.6, length};
+}
+
+function motionLeg(start, end, duration, sections, fast, approach = null) {
   if (!(duration > 0 && end > start)) return null;
   const acceleration=fast ? 0.175 : 0.11;
   const b=fast ? 0.5 : 0.38;
@@ -96,7 +116,7 @@ function motionLeg(start, end, duration, sections, fast) {
     if (at-cuts.at(-1)>=0.001 && end-at>=0.001) cuts.push(at);
   }
   cuts.push(end);
-  const nodes = [{at:start, distance:0, cap:Infinity}];
+  const spans = [];
   let distance = 0, surveyed = 0;
   for (let i=1; i<cuts.length; i++) {
     const from=cuts[i-1], to=cuts[i], mid=(from+to)/2;
@@ -107,23 +127,51 @@ function motionLeg(start, end, duration, sections, fast) {
     const cap=Math.min(line?.speed ?? Infinity, fast ? 350 : 200)/3.6;
     const span=(to-from)*(section?.ratio ?? 1);
     if (section) surveyed+=span;
-    const steps=Math.max(2,Math.ceil(span/750));
-    nodes.at(-1).cap=Math.min(nodes.at(-1).cap,cap);
-    for (let j=1;j<=steps;j++) {
-      nodes.push({at:from+(to-from)*j/steps,distance:distance+span*j/steps,cap,line});
-    }
+    spans.push({from,to,span,cap,line,startDistance:distance});
     distance+=span;
   }
-  // Forward traction and backward braking envelopes, including changes of ceiling.
+  const maxShelf = approach && approach.speed > 0 && approach.length > 0
+    ? Math.min(approach.length, distance * 0.28) : 0;
+  const fineStart = Math.max(0, distance - maxShelf - 1500);
+  const nodes = [{at:start, distance:0, cap:Infinity}];
+  for (const {from,to,span,cap,line,startDistance} of spans) {
+    nodes.at(-1).cap=Math.min(nodes.at(-1).cap,cap);
+    if (maxShelf > 0 && startDistance < fineStart && startDistance + span > fineStart) {
+      const coarseSpan = fineStart - startDistance, fineSpan = span - coarseSpan;
+      const midAt = from + (to - from) * (coarseSpan / span);
+      const coarseSteps = Math.max(1, Math.ceil(coarseSpan / 750));
+      const fineSteps = Math.max(2, Math.ceil(fineSpan / 150));
+      for (let j=1;j<=coarseSteps;j++) {
+        nodes.push({at:from+(midAt-from)*j/coarseSteps,distance:startDistance+coarseSpan*j/coarseSteps,cap,line});
+      }
+      for (let j=1;j<=fineSteps;j++) {
+        nodes.push({at:midAt+(to-midAt)*j/fineSteps,distance:fineStart+fineSpan*j/fineSteps,cap,line});
+      }
+      continue;
+    }
+    const stepSize = maxShelf > 0 && startDistance >= fineStart ? 150 : 750;
+    const steps = Math.max(2, Math.ceil(span / stepSize));
+    for (let j=1;j<=steps;j++) {
+      nodes.push({at:from+(to-from)*j/steps,distance:startDistance+span*j/steps,cap,line});
+    }
+  }
+  // Forward traction and backward braking envelopes, including changes of ceiling
+  // and the destination throat approach shelf.
   nodes[0].cap=0;
   for (let i=1;i<nodes.length;i++) {
     nodes[i].limit=nodes[i].cap;
   }
-  function envelope(a) {
+  function envelope(a, shelf=0) {
+    const split=distance-shelf, vApp=approach?.speed ?? Infinity;
     let peak=0;
     for (let i=1;i<nodes.length;i++) {
       const prev=nodes[i-1], n=nodes[i];
-      n.cap=Math.min(n.limit,Math.sqrt(prev.cap**2+2*a*(n.distance-prev.distance)));
+      let limit=n.limit;
+      if (shelf>0) {
+        const throatCap=n.distance>=split ? vApp : Math.sqrt(vApp*vApp+2*b*(split-n.distance));
+        if (throatCap<limit) limit=throatCap;
+      }
+      n.cap=Math.min(limit,Math.sqrt(prev.cap**2+2*a*(n.distance-prev.distance)));
     }
     nodes.at(-1).cap=0;
     for (let i=nodes.length-2;i>=0;i--) {
@@ -143,18 +191,29 @@ function motionLeg(start, end, duration, sections, fast) {
     }
     return seconds;
   }
-  let lo=0, hi=envelope(acceleration);
+  let lo=0, hi=envelope(acceleration,maxShelf);
   if (!(travel(hi)<=duration+1e-5)) {
-    // For a tight schedule find the gentlest feasible start up to the old cap.
-    let slow=acceleration, feasible=2*acceleration;
-    hi=envelope(feasible);
-    if (!(travel(hi)<=duration+1e-5)) return null;
-    for (let i=0;i<12;i++) {
-      const mid=(slow+feasible)/2;
-      if (travel(envelope(mid))>duration+1e-5) slow=mid;
-      else feasible=mid;
+    // Relax the throat crawl length first on tight timetables before raising departure traction.
+    if (maxShelf>0 && travel(envelope(acceleration,0))<=duration+1e-5) {
+      let minShelf=0, fullShelf=maxShelf;
+      for (let i=0;i<14;i++) {
+        const mid=(minShelf+fullShelf)/2;
+        if (travel(envelope(acceleration,mid))>duration+1e-5) fullShelf=mid;
+        else minShelf=mid;
+      }
+      hi=envelope(acceleration,minShelf);
+    } else {
+      // For a tight schedule find the gentlest feasible start up to the old cap.
+      let slow=acceleration, feasible=2*acceleration;
+      hi=envelope(feasible,0);
+      if (!(travel(hi)<=duration+1e-5)) return null;
+      for (let i=0;i<12;i++) {
+        const mid=(slow+feasible)/2;
+        if (travel(envelope(mid,0))>duration+1e-5) slow=mid;
+        else feasible=mid;
+      }
+      hi=envelope(feasible,0);
     }
-    hi=envelope(feasible);
   }
   for (let i=0;i<45;i++) {
     const mid=(lo+hi)/2;
@@ -216,7 +275,9 @@ function makeTrainMotion(trip) {
     if (trip.inferredLegs && !trip.inferredLegs[i]) return null;
     const from=stops[i];
     if ([stop.at,from.at,stop.arrival,from.departure].includes(null)) return null;
-    return motionLeg(from.at,stop.at,stop.arrival-from.departure,sections,/^[GDC]/i.test(trip.number));
+    const number=trip.stops[i]?.trainNumber || trip.number;
+    const approach=approachProfile(number,trip.stops[i+1]?.scale,i+1===stops.length-1);
+    return motionLeg(from.at,stop.at,stop.arrival-from.departure,sections,/^[GDC]/i.test(number),approach);
   });
   function state(seconds) {
     for (let i=0;i<stops.length;i++) {

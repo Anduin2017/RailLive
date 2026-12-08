@@ -53,13 +53,13 @@ async def check(ev,wait):
           return [cars.length,Math.hypot(...head.geometry.coordinates.map((x,i)=>x-refPos[i]))]})()""")
         assert delta[0]==5 and delta[1]<.000002,(args,delta)
         print(args[-1],'five cars / head deviation in degrees',delta,flush=True)
-    # G1211 crosses 120° E on this snapshot at 12:50:48. Check each carriage
+    # G1211 crosses 120° E on this snapshot at 12:50:33. Check each carriage
     # until the tail has crossed, including the interval straddling both cells.
-    await ev("seek(46240);void place(120,31.84,11)")
+    await ev("seek(46225);void place(120,31.84,11)")
     await wait("spaceTime.stats.complete && head('G1211')")
     crossed=await ev("""(()=>{
       let prior, straddled=false, tailCrossed=false;
-      for(let t=46240;t<=46290;t++) {
+      for(let t=46225;t<=46275;t++) {
         seek(t);
         const engine=head('G1211');
         if(!engine)return false;
@@ -68,7 +68,7 @@ async def check(ev,wait):
         if(cars.length!==5 || new Set(cars.map(f=>f.properties.id+'/'+f.properties.day)).size!==1)return false;
         const xs=cars.map(f=>fromMapCoordinates(...f.geometry.coordinates)[0]);
         if(prior && xs.some((x,i)=>x<=prior[i] || x-prior[i]>.002))return false;
-        if(t===46240 && xs.some(x=>x>=120))return false;
+        if(t===46225 && xs.some(x=>x>=120))return false;
         straddled ||= xs[0]>=120 && xs[4]<120;
         tailCrossed ||= xs[4]>=120;
         prior=xs;

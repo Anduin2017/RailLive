@@ -3,6 +3,7 @@ from collections import defaultdict
 from contextlib import closing
 from functools import lru_cache
 from itertools import groupby
+import math
 import re
 import sqlite3
 
@@ -154,6 +155,22 @@ def station_rows(db, original, graph):
                    total=None,origin=None,through=None,terminal=None,
                    lines=len({e["eid"] for e in edges}) if any(isinstance(v.get("connection"),list) for v in views)
                    else len({eid for eid,_ in graph.positions_for[kid]}) or None)
+
+
+def station_scale(total, endpoints, lines):
+    """Normalized [0, 1] hub/throat scale from timetable traffic, turnbacks and junction degree."""
+    calls = min(1.0, math.log1p(max(0, total or 0)) / math.log1p(900))
+    terminals = min(1.0, math.log1p(max(0, endpoints or 0)) / math.log1p(500))
+    junction = min(1.0, math.log1p(max(0, (lines or 0) - 1)) / math.log1p(5))
+    return round(0.40 * calls + 0.35 * terminals + 0.25 * junction, 4)
+
+
+def station_scales(db, original, graph):
+    scales = {}
+    for row in station_rows(db, original, graph):
+        if row["total"] is not None:
+            scales[row["id"]] = station_scale(row["total"], row["origin"] + row["terminal"], row["lines"])
+    return scales
 
 
 def make_catalog(database_path, original, facts, mapped_names, rail_type, graph):

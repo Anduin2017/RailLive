@@ -9,7 +9,7 @@ import subprocess
 import zlib
 
 from infer_routes import infer_routes
-from server import DB, ROOT, GRAPH, motion_lines, annotate_position
+from server import DB, ROOT, GRAPH, load_trip_stops, motion_lines
 
 
 def pack(value):
@@ -19,7 +19,7 @@ def pack(value):
 def fingerprint():
     h=hashlib.sha256()
     for path in [DB, ROOT/'data/cnrail-graph.json.gz', ROOT/'data/line-facts.json', ROOT/'server.py',
-                 ROOT/'train-motion.js', ROOT/'relation-profile.cjs', ROOT/'infer_routes.py',
+                 ROOT/'catalog.py', ROOT/'train-motion.js', ROOT/'relation-profile.cjs', ROOT/'infer_routes.py',
                  ROOT/'departure_paths.py', ROOT/'corridor_paths.py', ROOT/'shape_excursions.py',
                  ROOT/'index_rail_map.py', Path(__file__)]:
         h.update(hashlib.sha256(path.read_bytes()).digest())
@@ -79,8 +79,7 @@ def main():
     worker=subprocess.Popen(['node',str(ROOT/'relation-profile.cjs')],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
     try:
         def profile(trip,number,geometry,legs=None):
-            stops=[dict(r) for r in src.execute('SELECT s.*,arrival,departure FROM times JOIN stops s ON station=s.id WHERE trip=? ORDER BY seq',(trip,))]
-            for stop in stops: annotate_position(stop,stop['id'])
+            stops,_=load_trip_stops(src,trip,number)
             if len(geometry)<2 or len(stops)<2: return
             record=dict(number=number,geometry=geometry,inferredLegs=legs,stops=stops,motionLines=motion_lines(src,trip))
             worker.stdin.write(json.dumps(record,separators=(',',':'))+'\n'); worker.stdin.flush()
