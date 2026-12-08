@@ -25,7 +25,7 @@ const regionLive = (() => {
         const root=el('div',null,null,'dwell-marker');
         root.dataset.station=station;
         root.setAttribute('role','group');
-        root.setAttribute('aria-label',name+' · 待发与刚终到列车');
+        root.setAttribute('aria-label',name+' \u00b7 \u5f85\u53d1\u4e0e\u521a\u7ec8\u5230\u5217\u8f66');
         root.onclick=e=>e.stopPropagation();
         const marker=new mapboxgl.Marker({element:root,anchor:'bottom-left',offset:[7,-30]}).setLngLat(coord).addTo(map);
         badge={root,marker,rows:new Map()};
@@ -42,11 +42,11 @@ const regionLive = (() => {
             const button=action(badge.root,null,()=>showTrip(call.run.id,call.run.day,'region'),'dwell-badge');
             button.style.setProperty('--badge-ink',trainClasses[call.run.number[0]]?.[1] || ordinaryTrainColor);
             button.classList.toggle('terminal',call.terminal);
-            button.title=call.terminal ? call.name+' · '+liveTimeline.iso(call.arrival).slice(11,16)+' 终到 · 已到站时长' :
-              call.name+' · '+(call.run.origin ? '本站始发 · ' : liveTimeline.iso(call.arrival).slice(11,16)+' 到 · ')+
-                liveTimeline.iso(call.until).slice(11,16)+' 开';
+            button.title=call.terminal ? call.name+' \u00b7 '+liveTimeline.iso(call.arrival).slice(11,16)+' \u7ec8\u5230 \u00b7 \u5df2\u5230\u7ad9\u65f6\u957f' :
+              call.name+' \u00b7 '+(call.run.origin ? '\u672c\u7ad9\u59cb\u53d1 \u00b7 ' : liveTimeline.iso(call.arrival).slice(11,16)+' \u5230 \u00b7 ')+
+                liveTimeline.iso(call.until).slice(11,16)+' \u5f00';
             el('b',call.run.number,button);
-            el('span','–',button).setAttribute('aria-hidden','true');
+            el('span','\u2013',button).setAttribute('aria-hidden','true');
             row={button,timer:el('time',null,button),call};
           }
           const at=badge.root.children[index];
@@ -183,11 +183,11 @@ const regionLive = (() => {
   function tick(time,force=false) {
     if (!map || !map.getLayer('trip-stop')) {reset();return;}
     if (trainSwitch && !trainSwitch.checked) {
-      if (last!=='hidden') {reset('已隐藏列车');last='hidden';}
+      if (last!=='hidden') {reset('\u5df2\u9690\u85cf\u5217\u8f66');last='hidden';}
       return;
     }
     const zoom=map.getZoom(), b=bounds();
-    if (zoom<5.5 || b[2]-b[0]>18 || b[3]-b[1]>13) {reset('放大地图可看区域车流');return;}
+    if (zoom<5.5 || b[2]-b[0]>18 || b[3]-b[1]>13) {reset('\u653e\u5927\u5730\u56fe\u53ef\u770b\u533a\u57df\u8f66\u6d41');return;}
     status.hidden=false;
     const rate=liveTimeline.playbackRate;
     const canvas=map.getCanvas();
@@ -198,12 +198,12 @@ const regionLive = (() => {
     const view=[zoom,...b,focus?.selected,boardSwitch.checked].join('/');
     let loading='';
     if (!entry?.complete) {
-      loading=spaceTime.outdated ? '地图数据已更新，请刷新页面继续播放' : '正在读取本时段区域车流…';
+      loading=spaceTime.outdated ? '\u5730\u56fe\u6570\u636e\u5df2\u66f4\u65b0\uff0c\u8bf7\u5237\u65b0\u9875\u9762\u7ee7\u7eed\u64ad\u653e' : '\u6b63\u5728\u8bfb\u53d6\u672c\u65f6\u6bb5\u533a\u57df\u8f66\u6d41\u2026';
       // During a handoff the old curves end at the five-minute boundary.
       // Publishing a partial frame here makes still-running trains disappear.
       if (completeFrame && completeFrame.view===view &&
           Math.abs(time-completeFrame.time)<300000) {
-        const holding=loading+'（暂显 '+liveTimeline.iso(completeFrame.time).slice(11,19)+' 的位置）';
+        const holding=loading+'\uff08\u6682\u663e '+liveTimeline.iso(completeFrame.time).slice(11,19)+' \u7684\u4f4d\u7f6e\uff09';
         if (status.textContent!==holding) status.textContent=holding;
         last='waiting';
         return;
@@ -279,7 +279,8 @@ const regionLive = (() => {
     });
     src.setData({type:'FeatureCollection',features:visible});
     if (entry.complete) completeFrame={view,time};
-    const message=loading || (!entry.covered?'该日没有时刻表覆盖':zoom<8?'区域车流 · 点击聚合数字放大':'区域车流 · 车身尖纹指向行进方向'+(boardSwitch.checked?'，▲ 待发倒计时，▼ 终到后计时':''));
+    const cycleNote=entry.extended ? ' \u00b7 \u6309\u5feb\u7167\u672b\u671f\u56fe\u5b9a\u5468\u671f\u63a8\u6f14' : '';
+    const message=loading || (!entry.covered?'\u8be5\u65e5\u6ca1\u6709\u65f6\u523b\u8868\u8986\u76d6':(zoom<8?'\u533a\u57df\u8f66\u6d41 \u00b7 \u70b9\u51fb\u805a\u5408\u6570\u5b57\u653e\u5927':'\u533a\u57df\u8f66\u6d41 \u00b7 \u8f66\u8eab\u5c16\u7eb9\u6307\u5411\u884c\u8fdb\u65b9\u5411'+(boardSwitch.checked?'\uff0c\u25b2 \u5f85\u53d1\u5012\u8ba1\u65f6\uff0c\u25bc \u7ec8\u5230\u540e\u8ba1\u65f6':''))+cycleNote);
     if (status.textContent!==message) status.textContent=message;
   }
   function selectPoint(event) {

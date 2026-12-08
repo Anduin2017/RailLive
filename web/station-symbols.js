@@ -99,20 +99,23 @@ const stationSymbols = (() => {
   }
 
   async function setDay(day) {
-    if (!ready || activeDay===day) return;
-    activeDay=day;
-    const profile=manifest.days[day] || '';
+    if (!ready) return;
+    const h=typeof spaceTime!=='undefined' ? spaceTime.horizon() : null;
+    const effectiveDay=h ? h.projectDate(day) : day;
+    if (activeDay===effectiveDay) return;
+    activeDay=effectiveDay;
+    const profile=manifest.days[effectiveDay] || '';
     if (activeProfile===profile) return;
     try {
       if (!cache.has(profile)) cache.set(profile,profile ? get(folder+profile+'.json') : Promise.resolve({}));
       const tiers=await cache.get(profile);
-      if (activeDay!==day) return;
+      if (activeDay!==effectiveDay) return;
       for (const id of [...baseLayers,'selected-station-ring'])
         map.setLayoutProperty(id,'icon-image',sprite(id==='selected-station-ring',tiers));
       activeProfile=profile;
     } catch (error) {
       cache.delete(profile);
-      if (activeDay===day) activeDay=null;
+      if (activeDay===effectiveDay) activeDay=null;
       console.error(error);
     }
   }
