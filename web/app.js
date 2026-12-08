@@ -29,6 +29,7 @@ function clearStationHighlight() {
 let map;
 const followView = {line: true, station: true, trip: true, autoFollow: false};
 
+let showTrains = true;
 const trainLabels = {next:true, destination:false};
 
 // Keep captions upright and above the carriage as traffic density changes.
@@ -197,6 +198,16 @@ function setupMapSettings() {
       }
     });
   }
+  const trainSwitch=dialog.querySelector('#map-show-trains');
+  const trainKey='rails.showTrains';
+  try { showTrains=localStorage.getItem(trainKey)!=='false'; } catch {}
+  trainSwitch.checked=showTrains;
+  trainSwitch.onchange=()=>{
+    showTrains=trainSwitch.checked;
+    try { localStorage.setItem(trainKey,String(showTrains)); } catch {}
+    liveTimeline.trainCamera?.draw(true);
+    regionLive.tick(liveTimeline.time(),true);
+  };
   for (const input of dialog.querySelectorAll('[data-train-label]')) {
     const key=input.dataset.trainLabel;
     try {

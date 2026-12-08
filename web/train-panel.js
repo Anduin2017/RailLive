@@ -229,12 +229,12 @@ function trainMotionView(trip, host, runPicker) {
         focusedKey=key;
       }
       updateJourney(t,sample);
-      follow.hidden=navigation.hidden=!active || !sample || !map;
+      follow.hidden=navigation.hidden=!active || !sample || !map || !showTrains;
       jump.hidden=active;
     }
-    const source=sample && ensureSelectedTrainSource();
-    if (!sample || !source) {
-      if (position) {
+    const source=showTrains && sample && ensureSelectedTrainSource();
+    if (!showTrains || !sample || !source) {
+      if (position || markerSource) {
         removeMarker();
         changeCamera('static');
       }

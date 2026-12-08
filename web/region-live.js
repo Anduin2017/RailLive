@@ -8,6 +8,7 @@ const regionLive = (() => {
   const runKey=(id,day)=>id+'/'+day;
   const empty=()=>({type:'FeatureCollection',features:[]});
 
+  const trainSwitch=document.querySelector('#map-show-trains');
   const boardSwitch=document.querySelector('#map-departure-board');
   const badges=new Map();
 
@@ -181,6 +182,10 @@ const regionLive = (() => {
 
   function tick(time,force=false) {
     if (!map || !map.getLayer('trip-stop')) {reset();return;}
+    if (trainSwitch && !trainSwitch.checked) {
+      if (last!=='hidden') {reset('已隐藏列车');last='hidden';}
+      return;
+    }
     const zoom=map.getZoom(), b=bounds();
     if (zoom<5.5 || b[2]-b[0]>18 || b[3]-b[1]>13) {reset('放大地图可看区域车流');return;}
     status.hidden=false;
