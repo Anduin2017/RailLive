@@ -29,7 +29,7 @@ def encode(obj):
 
 
 def write_gzip(path, value):
-    path.write_bytes(gzip.compress(encode(value), compresslevel=4, mtime=0))
+    path.write_bytes(gzip.compress(encode(value), compresslevel=6, mtime=0))
 
 
 class Compiler:
@@ -112,7 +112,7 @@ class Compiler:
                 packed.extend(block)
             if packed.itemsize!=4: raise RuntimeError('32-bit integer arrays required')
             if sys.byteorder!='little': packed.byteswap()
-            (geometry/f'{home}.gz').write_bytes(gzip.compress(packed.tobytes(),compresslevel=4,mtime=0))
+            (geometry/f'{home}.gz').write_bytes(gzip.compress(packed.tobytes(),compresslevel=6,mtime=0))
         for cell in sorted(self.used):
             folder=self.directory/cell
             folder.mkdir()

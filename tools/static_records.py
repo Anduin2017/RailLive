@@ -39,7 +39,7 @@ def blob(folder, value):
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = path.with_suffix('.' + str(os.getpid()) + '.tmp')
-        temp.write_bytes(gzip.compress(raw, compresslevel=3, mtime=0))
+        temp.write_bytes(gzip.compress(raw, compresslevel=6, mtime=0))
         temp.replace(path)
     return key
 
