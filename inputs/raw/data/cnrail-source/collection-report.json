@@ -1,11 +1,11 @@
 {
-  "timetable": "20261117",
+  "timetable": "20261209",
   "refreshSince": 0,
-  "finished": "2026-11-18T20:14:38.443921+00:00",
-  "seedCount": 5259,
-  "discovered": 11462,
+  "finished": "2026-12-09T07:45:18.883111+00:00",
+  "seedCount": 5284,
+  "discovered": 11766,
   "status": "completed",
   "discovery": true,
-  "dataset": "wtrans2-20261102",
+  "dataset": "wtrans2-20261125",
   "errors": {}
 }
