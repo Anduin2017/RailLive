@@ -15,7 +15,7 @@ import sqlite3
 import zlib
 
 from shape_excursions import cumulative, early_station_pass, project_segment, simplify_leg
-from train_relations import TIMETABLE, TRACKS, metres, point, shape_path, unpack
+from train_relations import TIMETABLE, TRACKS, metres, point, seconds, shape_path, unpack
 
 STATION_ACCESS_METRES = 1800
 
@@ -26,6 +26,29 @@ CONVENTIONAL_LINES = {
     frozenset(('QEH', 'JUH')): '沪昆线',
     frozenset(('WHH', 'ECH')): '皖赣线',
 }
+
+# Verified GTFS line-name to basemap tile-name mappings where GTFS and vector
+# tiles label the same physical high-speed corridor differently.
+TILE_LINE_ALIASES = {
+    '沪宁高速线': ('沪宁城际线',),
+    '京张高速线': ('京包客专线',),
+    '宁安城际线': ('宁安客专线',),
+    '连镇客专线': ('连镇线',),
+    '武石城际线': ('武九客专线',),
+    '包西高速线': ('包西高速线', '西延高速线'),
+    '成渝高速渝贵联络线': ('成渝高速渝贵下行联络线',),
+}
+
+
+def matches_tile_line(tile_name, gtfs_line):
+    if not tile_name or not gtfs_line:
+        return False
+    base = tile_name.split(' ', 1)[0]
+    if base == gtfs_line:
+        return True
+    if base.endswith('线') and gtfs_line.startswith(base):
+        return True
+    return base in TILE_LINE_ALIASES.get(gtfs_line, ())
 
 
 def conventional_prefixes(first_service_day):
@@ -43,6 +66,45 @@ def conventional_trips(db):
         ) AS calendars ON trips.service=calendars.service
     """)
     return {trip for trip, number, first_day in rows if number[:1] in conventional_prefixes(first_day)}
+
+
+def high_speed_trips(db):
+    """Identify 200+ km/h EMU trips while excluding 160 km/h CR200J conventional D/C."""
+    stops = {
+        code: (lon, lat)
+        for code, lon, lat in db.execute(
+            'SELECT id, lon, lat FROM stops WHERE lon IS NOT NULL AND lat IS NOT NULL'
+        )
+    }
+    calls = defaultdict(list)
+    for trip, station, arrival, departure in db.execute(
+        'SELECT trip, station, arrival, departure FROM times ORDER BY trip, seq'
+    ):
+        calls[trip].append((station, seconds(arrival), seconds(departure)))
+    result = set()
+    for trip, number in db.execute('SELECT id, number FROM trips'):
+        prefix = number[:1]
+        if prefix == 'G':
+            result.add(trip)
+            continue
+        if prefix not in ('D', 'C'):
+            continue
+        # D1-D299 and 160 km/h CR200J C-series stay below ~140 km/h straight-line
+        # across every scheduled leg; 200+ km/h D300+ and HSR C-series exceed it.
+        max_straight = 0.0
+        trip_calls = calls[trip]
+        for (a, _, dep), (b, arr, _) in zip(trip_calls, trip_calls[1:]):
+            if a in stops and b in stops and arr > dep:
+                speed = metres(stops[a], stops[b]) * 3.6 / (arr - dep)
+                if speed > max_straight:
+                    max_straight = speed
+        if max_straight >= 145:
+            result.add(trip)
+        elif prefix == 'D':
+            match = re.fullmatch(r'D(\d+)', number)
+            if match and int(match.group(1)) >= 300:
+                result.add(trip)
+    return result
 
 
 def inherited_shapes(db):
@@ -169,10 +231,23 @@ class SegmentNetwork(TrackNetwork):
         return best[1] if best else None
 
 
-def original_shapes():
+def original_shapes(include=None, exclude=None):
     with closing(sqlite3.connect(TIMETABLE)) as db:
-        for blob, in db.execute('SELECT path FROM shapes'):
-            yield [tuple(p) for p in json.loads(gzip.decompress(blob))]
+        if include is None and exclude is None:
+            for blob, in db.execute('SELECT path FROM shapes'):
+                yield [tuple(p) for p in json.loads(gzip.decompress(blob))]
+            return
+        allowed = set()
+        blocked = set()
+        for trip, shape in db.execute("SELECT id, shape FROM trips WHERE shape != ''"):
+            if exclude and trip in exclude:
+                blocked.add(shape)
+            if include is None or trip in include:
+                allowed.add(shape)
+        for shape in sorted(allowed - blocked):
+            row = db.execute('SELECT path FROM shapes WHERE id=?', (shape,)).fetchone()
+            if row:
+                yield [tuple(p) for p in json.loads(gzip.decompress(row[0]))]
 
 
 class TileRoutes:
@@ -181,7 +256,10 @@ class TileRoutes:
         self.lines=defaultdict(list)
         self.visits=defaultdict(dict)
         self.paths=defaultdict(list)
+        self.line_tier={}
         conventional=defaultdict(list)
+        hsr_sections=[]
+        fast_sections=[]
         unnamed=[]
         unnamed_conventional=[]
         @lru_cache(maxsize=65536)
@@ -191,48 +269,124 @@ class TileRoutes:
             for layer,name,paths,kind in _named_features(tile,with_type=True,include_unnamed_rail=True):
                 if layer!=b'rail' or '地铁' in name or '轨道交通' in name or kind not in {'R','R2','RR','RR2','HSR','HSR2'}:
                     continue
+                tier = 0 if kind.startswith('HSR') else (1 if kind.startswith('RR') else 2)
                 for points in paths:
                     section=[vertex(p) for p in points]
+                    if kind.startswith('HSR'):
+                        hsr_sections.append(section)
+                    if kind.startswith(('HSR', 'RR')):
+                        fast_sections.append(section)
                     if not name:
                         unnamed.append(section)
                         if not kind.startswith('HSR'):
                             unnamed_conventional.append(section)
                         continue
-                    self.paths[name].append(section)
-                    if not kind.startswith('HSR'):
-                        conventional[name].append(section)
+                    # Index named tunnels/bridges (e.g. '包西高速线 富县隧道') under
+                    # their base line name too so single-line routing stays continuous.
+                    base = name.split(' ', 1)[0]
+                    keys = (name,) if base == name else (name, base)
+                    for key in keys:
+                        self.paths[key].append(section)
+                        self.line_tier[key] = min(self.line_tier.get(key, 2), tier)
+                        if not kind.startswith('HSR'):
+                            conventional[key].append(section)
         with closing(sqlite3.connect(TIMETABLE)) as db:
             for name,code,mileage in db.execute('SELECT line,code,mileage FROM line_stations ORDER BY line,position'):
                 match=re.fullmatch(r'([0-9,.]+)\s*km',(mileage or '').strip())
                 km=float(match[1].replace(',','')) if match else None
                 self.visits[code][name]=len(self.lines[name])
                 self.lines[name].append((code,km))
+        self.aliases=defaultdict(list)
+        for gtfs_name,targets in TILE_LINE_ALIASES.items():
+            for target in targets:
+                if target in self.paths and target not in self.aliases[gtfs_name]:
+                    self.aliases[gtfs_name].append(target)
+        facts_path = ROOT/'data/line-facts.json'
+        if facts_path.exists():
+            facts = json.loads(facts_path.read_text(encoding='utf-8'))
+            for canonical, info in facts.items():
+                if canonical in self.paths:
+                    for alias in info.get('aliases', ()):
+                        if canonical not in self.aliases[alias]:
+                            self.aliases[alias].append(canonical)
+        self._line_prefixes=sorted((k for k in self.paths if k.endswith('线') and ' ' not in k),
+                                   key=len, reverse=True)
         self.conventional=conventional
         self.slow_network=TrackNetwork(path for paths in conventional.values() for path in paths)
         self.combined=TrackNetwork(path for paths in self.paths.values() for path in paths)
+        self.hsr_network=SegmentNetwork(hsr_sections)
+        self.fast_tile_network=SegmentNetwork(fast_sections)
         self.tile_networks={
             True: SegmentNetwork(chain(unnamed_conventional, *conventional.values())),
             False: SegmentNetwork(chain(unnamed, *self.paths.values())),
         }
 
-    @lru_cache(maxsize=64)
-    def network(self,name,slow):
-        return TrackNetwork((self.conventional if slow else self.paths)[name])
+    @lru_cache(maxsize=512)
+    def resolve_tile_names(self, gtfs_name):
+        names = []
+        for target in self.aliases.get(gtfs_name, ()):
+            if target in self.paths and target not in names:
+                names.append(target)
+        if gtfs_name in self.paths and gtfs_name not in names:
+            names.append(gtfs_name)
+        if not names:
+            for prefix in self._line_prefixes:
+                if gtfs_name.startswith(prefix):
+                    names.append(prefix)
+                    break
+        return tuple(names)
+
+    @lru_cache(maxsize=128)
+    def network(self,names,slow):
+        if isinstance(names, str):
+            names = (names,)
+        source = self.conventional if slow else self.paths
+        return TrackNetwork(path for name in names for path in source[name])
 
     @lru_cache(maxsize=8192)
-    def route(self,s,n,start,end,slow):
+    def route(self,s,n,start,end,slow,*,prefer_hsr=False):
         # Prefer an identified line. Check its mileage and the order in which
         # intermediate stations lie along the candidate before accepting it.
         known=self.visits[s].keys() & self.visits[n].keys()
         accepted=[]
-        for name in sorted(known):
-            if name not in self.paths: continue
-            kind,path=self.network(name,slow).route(start,end)
+        resolved={name: self.resolve_tile_names(name) for name in sorted(known)}
+        has_hsr_known = prefer_hsr and any(
+            min((self.line_tier.get(tn, 2) for tn in tile_names), default=2) == 0
+            for tile_names in resolved.values() if tile_names
+        )
+        for name, tile_names in resolved.items():
+            if not tile_names: continue
+            kind,path=self.network(tile_names,slow).route(start,end)
             if kind!='站间示意' and self.fits_line(name,s,n,path):
-                accepted.append((sum(metres(a,b) for a,b in zip(path,path[1:])),name,path))
+                tier = min(self.line_tier.get(tn, 2) for tn in tile_names) if prefer_hsr else 0
+                accepted.append((tier, sum(metres(a,b) for a,b in zip(path,path[1:])), name, path))
         if accepted:
-            return '底图推测',min(accepted)[2]
-        if not any(name in self.paths for name in known):
+            best_tier, _, _, best_path = min(accepted)
+            if not (has_hsr_known and best_tier == 2):
+                return '底图推测', best_path
+        if prefer_hsr:
+            all_len = None
+            if not known:
+                ak, ap = self.combined.route(start, end)
+                if ak != '站间示意':
+                    all_len = sum(metres(a, b) for a, b in zip(ap, ap[1:]))
+            for fast_net in (self.hsr_network, self.fast_tile_network):
+                kind,path=fast_net.route(start,end)
+                if kind!='站间示意' and (not known or any(self.fits_line(name,s,n,path) for name in known)):
+                    flen = sum(metres(a, b) for a, b in zip(path, path[1:]))
+                    if all_len is None or flen <= all_len * 1.15 + 3000:
+                        return '底图推测',path
+                path=fast_net.projected_route(start,end)
+                if path and (not known or any(self.fits_line(name,s,n,path) for name in known)):
+                    flen = sum(metres(a, b) for a, b in zip(path, path[1:]))
+                    if all_len is None or flen <= all_len * 1.15 + 3000:
+                        return '底图推测',path
+            if has_hsr_known:
+                # An HSR line connects these stations, but its raw tile segments had a
+                # gap. Hand off to CorridorNetwork (which bridges tile gaps with HSR weight)
+                # instead of letting unweighted all-track routing pick a conventional line.
+                return '站间示意',[start,end]
+        if not any(resolved.values()):
             kind,path=(self.slow_network if slow else self.combined).route(start,end)
             if kind!='站间示意':
                 return '底图推测',path
@@ -317,7 +471,7 @@ class TileRoutes:
             return '径路不确定',path
         return source,candidate
 
-    def compare_fallback(self,corridors,donors,s,n,start,end,path,duration,group):
+    def compare_fallback(self,corridors,donors,s,n,start,end,path,duration,group,*,prefer_hsr=False):
         # The shape graph can miss a direct connection even when its detour
         # fits the timetable. Compare that case with the independent track map.
         cruise_seconds=duration-min(60,duration/4)
@@ -335,7 +489,7 @@ class TileRoutes:
                 return None
             if any(abs(length-m)<=max(5000,.18*m) for m in self.station_distances(s,n)):
                 return None
-            kind,reference=self.route(s,n,start,end,not fast)
+            kind,reference=self.route(s,n,start,end,not fast,prefer_hsr=prefer_hsr)
             if kind!='底图推测' or length-cumulative(reference)[-1]<saving:
                 return None
             donor=donors.route(s,n,group if group.isalpha() else '#',start,end)
@@ -344,7 +498,7 @@ class TileRoutes:
 
         # A conventional passenger service can run along a shared passenger
         # line. Test the named alignment without the general HSR penalty.
-        modes=(True,False) if common and not fast else (fast,)
+        modes=(True,False) if common and not fast else (('hsr',) if prefer_hsr else (fast,))
         for mode in modes:
             source,alternative=corridors.station_route(s,n,start,end,mode,common)
             if not alternative: continue
@@ -554,7 +708,6 @@ def save_fallbacks(out,runs,locations,calendar):
     from train_relations import DAY,shape_path,inferred_route
     from corridor_paths import CorridorNetwork
     corridors=CorridorNetwork()
-    network=TrackNetwork(original_shapes())
     tiles=TileRoutes(locations)
     out.executescript("""
       CREATE TABLE display_legs(trip TEXT, seq INTEGER, start INTEGER, end INTEGER, kind TEXT, path BLOB,
@@ -564,11 +717,15 @@ def save_fallbacks(out,runs,locations,calendar):
     """)
     with closing(sqlite3.connect(TIMETABLE)) as db:
         ordinary=conventional_trips(db)
+        high_speed=high_speed_trips(db)
         donors=DonorRoutes(runs,inherited_shapes(db))
+    fast_network=TrackNetwork(original_shapes(include=high_speed, exclude=ordinary))
+    network=TrackNetwork(original_shapes())
     witnesses=TimetableCorridors(runs,ordinary,calendar,tiles,corridors)
     for trip,(number,service,shape,calls) in runs.items():
         curve,times,anchors=indexed_profile(trip) if shape else ([],[],[])
         legs=inferred_route(trip)[1] if shape.startswith('inferred:') else None
+        is_hsr=trip in high_speed
         for seq,((s,_,dep),(n,arr,next_dep)) in enumerate(zip(calls,calls[1:])):
             if seq+2<len(calls): arr=min(arr,next_dep)
             i,j=bisect_right(times,dep),bisect_left(times,arr)
@@ -590,7 +747,7 @@ def save_fallbacks(out,runs,locations,calendar):
                 path[0],path[-1]=start,end
                 kind='时刻推算'
             else:
-                kind,path=network.route(start,end)
+                kind,path=(fast_network if is_hsr else network).route(start,end)
                 if kind=='路网推测':
                     # A disconnected platform vertex can force the graph search
                     # past the destination to a distant crossover and back.
@@ -603,7 +760,7 @@ def save_fallbacks(out,runs,locations,calendar):
                     limit=380 if group in 'GDC' else 220
                     if (first_visit is not None or length*3.6>(arr-dep)*limit
                             or (mileages and all(length-m>max(5000,.18*m) for m in mileages))):
-                        tile_kind,tile_path=tiles.route(s,n,start,end,group not in 'GDCS')
+                        tile_kind,tile_path=tiles.route(s,n,start,end,group not in 'GDCS',prefer_hsr=is_hsr)
                         options=[]
                         if tile_kind=='底图推测':
                             options.append((tile_kind,tile_path))
@@ -626,7 +783,7 @@ def save_fallbacks(out,runs,locations,calendar):
                                 kind,path=alt_kind,alt
                                 break
                 if kind=='站间示意':
-                    kind,path=tiles.route(s,n,start,end,runs[trip][0][:1] not in {'G','D','C','S'})
+                    kind,path=tiles.route(s,n,start,end,runs[trip][0][:1] not in {'G','D','C','S'},prefer_hsr=is_hsr)
                     if kind in {'底图推测','站序示意'}:
                         length=sum(metres(a,b) for a,b in zip(path,path[1:]))
                         speed=length*3.6/(arr-dep)
@@ -642,7 +799,7 @@ def save_fallbacks(out,runs,locations,calendar):
                                 and (not known or any(tiles.fits_line(name,s,n,donor) for name in known))):
                             kind,path='同类车径路推测',donor
                 if kind in {'站间示意','站序示意'}:
-                    fast=prefix in 'GDCS'
+                    fast='hsr' if is_hsr else (prefix in 'GDCS')
                     lines=tuple(sorted(tiles.visits[s].keys() & tiles.visits[n].keys()))
                     kind,path=corridors.station_route(s,n,start,end,fast,lines)
                     if not path:
@@ -671,9 +828,31 @@ def save_fallbacks(out,runs,locations,calendar):
                 candidate=(tiles.conventional_parallel_route(corridors,s,n,path,arr-dep)
                            if trip in ordinary else None)
                 if not candidate:
-                    candidate=tiles.compare_fallback(corridors,donors,s,n,start,end,path,arr-dep,group)
+                    candidate=tiles.compare_fallback(corridors,donors,s,n,start,end,path,arr-dep,group,prefer_hsr=is_hsr)
                 if candidate:
                     kind,path=candidate
+            if is_hsr and kind in {'路网推测','径路不确定'}:
+                # Symmetric to conventional_parallel_route: if an inferred shape-graph
+                # leg for a 200+ km/h service still rides classic R/R2 track (or detours
+                # onto one), replace it when CorridorNetwork('hsr') finds a clean HSR/RR alignment.
+                ratio,maxc=corridors.classic_conventional_exposure(path)
+                if ratio>=.15 and maxc>=3000:
+                    common=tuple(sorted(tiles.visits[s].keys() & tiles.visits[n].keys()))
+                    alt_kind,alt=corridors.station_route(s,n,start,end,'hsr',common)
+                    if alt:
+                        cur_len=cumulative(path)[-1]
+                        ds=cumulative(alt)
+                        alt_len=ds[-1]
+                        if (alt_len*3.6<=(arr-dep)*380
+                                and alt_len<=max(cur_len*1.15,cur_len+5000)
+                                and early_station_pass(alt,ds,end) is None):
+                            alt_ratio,alt_maxc=corridors.classic_conventional_exposure(alt)
+                            cleaner=(alt_maxc<2000 or (alt_ratio<ratio*.5 and alt_maxc<maxc*.7))
+                            line_ok=(not common
+                                     or any(tiles.fits_line(line,s,n,alt) for line in common)
+                                     or corridors.station_line_support(alt,common,common))
+                            if cleaner and line_ok:
+                                kind,path=alt_kind,alt
             if trip in ordinary and kind in {'路网推测','径路不确定'}:
                 group=number[0] if number[0].isalpha() else '#'
                 reviewed=witnesses.review(s,n,path,arr-dep,service,donors,group)

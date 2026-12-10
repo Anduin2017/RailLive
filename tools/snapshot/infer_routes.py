@@ -7,7 +7,7 @@ import json
 import math
 
 from corridor_paths import CorridorNetwork
-from departure_paths import CONVENTIONAL_LINES, conventional_trips, inherited_shapes
+from departure_paths import CONVENTIONAL_LINES, conventional_trips, high_speed_trips, inherited_shapes
 from train_relations import metres, point, seconds, unpack
 
 
@@ -46,9 +46,14 @@ def infer_routes(src, out):
     def corridors():
         return CorridorNetwork()
 
+    ordinary = conventional_trips(src)
+    high_speed = high_speed_trips(src)
+
     @lru_cache(maxsize=None)
-    def segment(station,dest,line):
+    def segment(station,dest,line,fast):
         routes = sorted(candidates[station,dest])
+        if fast:
+            routes = [route for route in routes if candidates[station,dest][route] in high_speed]
         if line:
             eligible=[]
             for route in routes:
@@ -78,12 +83,12 @@ def infer_routes(src, out):
         part = [point((dist,coords),start), *coords[bisect_right(dist,start):bisect_left(dist,end)], point((dist,coords),end)]
         return part, length, candidates[station,dest][routes[0]]
 
-    ordinary = conventional_trips(src)
     for trip, number in missing:
         coords, legs = [], []
+        fast = trip in high_speed
         for (station,_,dep),(dest,arr,_) in zip(calls[trip],calls[trip][1:]):
             line = CONVENTIONAL_LINES.get(frozenset((station,dest))) if trip in ordinary else None
-            result = segment(station,dest,line)
+            result = segment(station,dest,line,fast)
             if not result or arr<=dep or result[1]*3.6/(arr-dep)>(350 if number[:1] in 'GDC' else 200):
                 legs.append(None)
                 continue

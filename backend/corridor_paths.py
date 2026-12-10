@@ -9,7 +9,7 @@ import math
 from collections import defaultdict
 from functools import lru_cache
 
-from departure_paths import STATION_ACCESS_METRES, SegmentNetwork, geographic, project_segment
+from departure_paths import STATION_ACCESS_METRES, SegmentNetwork, geographic, matches_tile_line, project_segment
 from index_rail_map import ROOT, _named_features, coordinate
 from shape_excursions import cumulative
 from train_relations import metres, point
@@ -69,6 +69,34 @@ class CorridorNetwork:
         return {edge for i in range(x-1,x+2) for j in range(y-1,y+2)
                 for edge in self.net.segments.get((i,j),())}
 
+    def classic_conventional_exposure(self,path):
+        """Measure sustained alignment on classic R/R2 track away from HSR/RR lines."""
+        distances=cumulative(path)
+        length=distances[-1]
+        if length<=2*STATION_ACCESS_METRES:
+            return 0., 0.
+        axis=distances,path
+        total=conv=consec=max_consec=0
+        for at in range(STATION_ACCESS_METRES,int(length)-STATION_ACCESS_METRES,250):
+            p=point(axis,at)
+            total+=1
+            fast=regular=math.inf
+            for a,b in self.nearby(p):
+                tags=self.tags[a,b]
+                is_fast=any(kind.startswith(('HSR','RR')) for _,kind in tags)
+                is_reg=any(kind in {'R','R2'} for _,kind in tags)
+                if is_fast or is_reg:
+                    gap=metres(p,project_segment(p,a,b)[1])
+                    if is_fast: fast=min(fast,gap)
+                    if is_reg: regular=min(regular,gap)
+            if regular<=100 and fast>regular+35:
+                conv+=1
+                consec+=1
+                if consec>max_consec: max_consec=consec
+            else:
+                consec=0
+        return (conv/total if total else 0.), max_consec*250.
+
     def follows_parallel_high_speed(self,path,conventional):
         distances=cumulative(path)
         axis=distances,path
@@ -94,10 +122,20 @@ class CorridorNetwork:
     @staticmethod
     def weight(tags,fast,lines):
         def cost(name, kind):
-            factor = 1.8 if kind.startswith('F') else 1.0
-            if not fast and (kind.startswith('HSR') or '客专' in name or '城际' in name):
-                factor *= 8
-            if lines and not any(name == line or name.startswith(line + ' ') for line in lines):
+            if fast == 'hsr':
+                if kind.startswith('HSR'):
+                    factor = 1.0
+                elif kind.startswith('RR'):
+                    factor = 1.15
+                elif kind.startswith('F'):
+                    factor = 4.0
+                else:
+                    factor = 2.2
+            else:
+                factor = 1.8 if kind.startswith('F') else 1.0
+                if not fast and (kind.startswith('HSR') or '客专' in name or '城际' in name):
+                    factor *= 8
+            if lines and not any(matches_tile_line(name, line) for line in lines):
                 factor *= 1.4
             return factor
 
@@ -112,10 +150,10 @@ class CorridorNetwork:
         for i,(a,b) in enumerate(zip(path,path[1:])):
             tags=self.tags.get(tuple(sorted((a,b))),())
             names=[name for name,_ in tags if name]
-            # Tile names can omit the section qualifier after the line's name.
-            first=any(line==name or (name.endswith('线') and line.startswith(name))
+            # Tile names can omit section qualifiers or use reviewed basemap aliases.
+            first=any(matches_tile_line(name,line)
                       for name in names for line in origin_lines)
-            last=any(line==name or (name.endswith('线') and line.startswith(name))
+            last=any(matches_tile_line(name,line)
                      for name in names for line in destination_lines)
             if first or last: supported+=distances[i+1]-distances[i]
             if first and distances[i]<15000: origin=True
