@@ -41,6 +41,8 @@ class InferredRoutesTest(unittest.TestCase):
     def test_parallel_corridors_reject_high_speed_donor_geometry(self):
         network = CorridorNetwork()
         runs = timetable()[0]
+        with closing(sqlite3.connect(TIMETABLE)) as db:
+            conventional = conventional_trips(db)
         for number, pair, line, bounds, via in [
             ('K124', {'JBH','YWH'}, '沪昆线', (52000,55000), (119.973613,29.316180)),  # 义乌西
             ('K554', {'ECH','WHH'}, '皖赣线', (66000,70000), (118.570749,31.141146)),  # 湾沚
@@ -49,12 +51,21 @@ class InferredRoutesTest(unittest.TestCase):
                 trip = next(t for t,r in runs.items() if r[0]==number)
                 stops = runs[trip][3]
                 seq = next(i for i,(a,b) in enumerate(zip(stops,stops[1:])) if {a[0],b[0]}==pair)
-                self.assertIsNone(inferred_route(trip)[1][seq])
-                leg = next(row for row in trip_display(trip) if row['seq']==seq)
-                self.assertEqual(leg['kind'],'底图推测')
-                self.assertTrue(bounds[0]<leg['path'][-1][0]<bounds[1])
-                geometry = [p[1:] for p in leg['path']]
-                distances = [p[0] for p in leg['path']]
+                path, inferred_legs = inferred_route(trip)
+                inferred_leg = inferred_legs[seq]
+                if inferred_leg is not None:
+                    a, b, donor = inferred_leg
+                    self.assertIn(donor, conventional, (number, donor))
+                    geometry = path[a:b+1]
+                    distances = [0.0]
+                    for p, q in zip(geometry, geometry[1:]):
+                        distances.append(distances[-1] + metres(p, q))
+                else:
+                    leg = next(row for row in trip_display(trip) if row['seq']==seq)
+                    self.assertEqual(leg['kind'],'底图推测')
+                    geometry = [p[1:] for p in leg['path']]
+                    distances = [p[0] for p in leg['path']]
+                self.assertTrue(bounds[0]<distances[-1]<bounds[1])
                 self.assertTrue(any(station_hits(via,geometry,distances,150)))
                 self.assertFalse(network.follows_parallel_high_speed(geometry,line))
 

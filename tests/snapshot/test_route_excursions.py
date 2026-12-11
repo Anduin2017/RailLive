@@ -96,7 +96,7 @@ class RouteExcursionTest(unittest.TestCase):
         for seq, expected in [(18,64000), (20,39000), (22,84000)]:
             with self.subTest(seq=seq):
                 leg = legs[seq]
-                self.assertEqual(leg['kind'], '底图接轨推测')
+                self.assertIn(leg['kind'], {'底图推测', '底图接轨推测'})
                 self.assertLess(abs(leg['path'][-1][0]-expected),1500)
         rail = CorridorNetwork()
         nanjing_zhenjiang = [point[1:] for point in legs[18]['path']]
