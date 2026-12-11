@@ -10,7 +10,7 @@ import json
 import math
 import re
 
-from index_rail_map import ROOT, coordinate, _named_features
+from index_rail_map import ROOT, coordinate, from_map_coordinates, _named_features
 import sqlite3
 import zlib
 
@@ -115,11 +115,7 @@ def inherited_shapes(db):
 
 
 def geographic(position):
-    x,y=position
-    x+=5.116568470
-    y-=1.113596968
-    a,b,c,d=1.015972842,-0.000070497,0.000009795,1.012049241
-    return [(d*x-b*y)/(a*d-b*c),(a*y-c*x)/(a*d-b*c)]
+    return list(from_map_coordinates(*position))
 
 
 def same_corridor(first, second):
@@ -341,7 +337,7 @@ class TileRoutes:
         if isinstance(names, str):
             names = (names,)
         source = self.conventional if slow else self.paths
-        return TrackNetwork(path for name in names for path in source[name])
+        return SegmentNetwork(path for name in names for path in source[name])
 
     @lru_cache(maxsize=8192)
     def route(self,s,n,start,end,slow,*,prefer_hsr=False):
@@ -356,7 +352,11 @@ class TileRoutes:
         )
         for name, tile_names in resolved.items():
             if not tile_names: continue
-            kind,path=self.network(tile_names,slow).route(start,end)
+            net=self.network(tile_names,slow)
+            path=net.projected_route(start,end)
+            kind='路网推测' if path else '站间示意'
+            if not path:
+                kind,path=net.route(start,end)
             if kind!='站间示意' and self.fits_line(name,s,n,path):
                 tier = min(self.line_tier.get(tn, 2) for tn in tile_names) if prefer_hsr else 0
                 accepted.append((tier, sum(metres(a,b) for a,b in zip(path,path[1:])), name, path))

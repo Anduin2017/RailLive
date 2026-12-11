@@ -6,16 +6,13 @@ import json
 import math
 from statistics import median
 
-from index_rail_map import ROOT, ZOOM, distance_squared, named_features, tile_coordinate
+from index_rail_map import ROOT, ZOOM, distance_squared, named_features, tile_coordinate, to_map_coordinates
 
 SAMPLE_KM = (2, 4, 7, 10)
 
 
 def map_point(lon, lat):
-    return tile_coordinate(
-        1.015972842 * lon - 0.000070497 * lat - 5.116568470,
-        0.000009795 * lon + 1.012049241 * lat + 1.113596968,
-    )
+    return tile_coordinate(*to_map_coordinates(lon, lat))
 
 
 @lru_cache(maxsize=64)

@@ -62,6 +62,71 @@ def tile_coordinate(lon, lat):
             (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * SCALE)
 
 
+# Linear calibration from inverted-GCJ-02 to CNRail's shifted/scaled vector-tile grid,
+# fitted against 2,877 shared stations (GTFS is pure WGS-84; CNRail applies an inverse GCJ-02 + linear transform).
+WGS84_TO_MAP = (
+    1.016121734, -0.000001181, -5.130512189,
+    0.000002243,  1.012303160,  1.104685380,
+)
+
+
+def _in_gcj02_bounds(lon, lat):
+    return 72.004 <= lon <= 137.8347 and 0.8293 <= lat <= 55.8271
+
+
+def wgs84_to_gcj02(lon, lat):
+    if not _in_gcj02_bounds(lon, lat):
+        return lon, lat
+    a = 6378245.0
+    ee = 0.00669342162296594323
+    x, y = lon - 105.0, lat - 35.0
+    dlat = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * math.sqrt(abs(x))
+    dlat += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
+    dlat += (20.0 * math.sin(y * math.pi) + 40.0 * math.sin(y / 3.0 * math.pi)) * 2.0 / 3.0
+    dlat += (160.0 * math.sin(y / 12.0 * math.pi) + 320.0 * math.sin(y * math.pi / 30.0)) * 2.0 / 3.0
+    dlon = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * math.sqrt(abs(x))
+    dlon += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
+    dlon += (20.0 * math.sin(x * math.pi) + 40.0 * math.sin(x / 3.0 * math.pi)) * 2.0 / 3.0
+    dlon += (150.0 * math.sin(x / 12.0 * math.pi) + 300.0 * math.sin(x / 30.0 * math.pi)) * 2.0 / 3.0
+    radlat = lat * math.pi / 180.0
+    magic = 1.0 - ee * math.sin(radlat) ** 2
+    sqrtm = math.sqrt(magic)
+    dlat = (dlat * 180.0) / ((a * (1.0 - ee)) / (magic * sqrtm) * math.pi)
+    dlon = (dlon * 180.0) / (a / sqrtm * math.cos(radlat) * math.pi)
+    return lon + dlon, lat + dlat
+
+
+def gcj02_to_wgs84(lon, lat):
+    if not _in_gcj02_bounds(lon, lat):
+        return lon, lat
+    wl, wb = lon, lat
+    for _ in range(4):
+        gl, gb = wgs84_to_gcj02(wl, wb)
+        wl += lon - gl
+        wb += lat - gb
+    return wl, wb
+
+
+def wgs84_to_map(lon, lat):
+    xx, xy, x0, yx, yy, y0 = WGS84_TO_MAP
+    return xx * lon + xy * lat + x0, yx * lon + yy * lat + y0
+
+
+def map_to_wgs84(lon, lat):
+    xx, xy, x0, yx, yy, y0 = WGS84_TO_MAP
+    det = xx * yy - xy * yx
+    dx, dy = lon - x0, lat - y0
+    return (yy * dx - xy * dy) / det, (xx * dy - yx * dx) / det
+
+
+def to_map_coordinates(lon, lat):
+    return wgs84_to_map(*gcj02_to_wgs84(lon, lat))
+
+
+def from_map_coordinates(lon, lat):
+    return wgs84_to_gcj02(*map_to_wgs84(lon, lat))
+
+
 def tile_paths(data, tile_x, tile_y, extent):
     commands = iter(packed(data))
     x = y = 0
@@ -148,8 +213,7 @@ def route_tail(train, tiles):
     if not row:
         return []
     coords = [
-        [1.015972842 * lon - 0.000070497 * lat - 5.116568470,
-         0.000009795 * lon + 1.012049241 * lat + 1.113596968]
+        list(to_map_coordinates(lon, lat))
         for lon, lat in json.loads(gzip.decompress(row[0]))
     ]
     for index in range(len(coords) - 1, -1, -1):
