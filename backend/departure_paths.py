@@ -51,12 +51,37 @@ def matches_tile_line(tile_name, gtfs_line):
     return base in TILE_LINE_ALIASES.get(gtfs_line, ())
 
 
+DEC28_TRANSITION = '20261228'
+
+
 def conventional_prefixes(first_service_day):
     # Trip geometry is shared by its dated departures. The publication date
     # of the feed does not identify which numbering scheme a trip uses.
     if first_service_day < '20261125':
         return frozenset('KTZ0123456789')
     return frozenset('ZNV')
+
+
+def emu_prefixes(first_service_day=''):
+    # From 2026-12-28 (Q1 2027 timetable), China Railway repurposes T (高T, 300 km/h)
+    # and K (高K, 200-250 km/h) for high-speed EMU services alongside G/D/C.
+    if first_service_day >= DEC28_TRANSITION:
+        return frozenset('GTKDC')
+    return frozenset('GDC')
+
+
+def fast_prefixes(first_service_day=''):
+    return emu_prefixes(first_service_day) | frozenset('S')
+
+
+def trip_first_days(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dates'").fetchone():
+        return {}
+    return dict(db.execute("""
+        SELECT trips.id, first_day FROM trips JOIN (
+            SELECT service, min(date) AS first_day FROM dates WHERE kind=1 GROUP BY service
+        ) AS calendars ON trips.service=calendars.service
+    """))
 
 
 def conventional_trips(db):
@@ -76,6 +101,7 @@ def high_speed_trips(db):
             'SELECT id, lon, lat FROM stops WHERE lon IS NOT NULL AND lat IS NOT NULL'
         )
     }
+    first_days = trip_first_days(db)
     calls = defaultdict(list)
     for trip, station, arrival, departure in db.execute(
         'SELECT trip, station, arrival, departure FROM times ORDER BY trip, seq'
@@ -84,7 +110,7 @@ def high_speed_trips(db):
     result = set()
     for trip, number in db.execute('SELECT id, number FROM trips'):
         prefix = number[:1]
-        if prefix == 'G':
+        if prefix == 'G' or (first_days.get(trip, '') >= DEC28_TRANSITION and prefix in ('T', 'K')):
             result.add(trip)
             continue
         if prefix not in ('D', 'C'):
@@ -471,17 +497,17 @@ class TileRoutes:
             return '径路不确定',path
         return source,candidate
 
-    def compare_fallback(self,corridors,donors,s,n,start,end,path,duration,group,*,prefer_hsr=False):
+    def compare_fallback(self,corridors,donors,s,n,start,end,path,duration,group,*,prefer_hsr=False,first_day=''):
         # The shape graph can miss a direct connection even when its detour
         # fits the timetable. Compare that case with the independent track map.
         cruise_seconds=duration-min(60,duration/4)
         length=cumulative(path)[-1]
-        ceiling=350 if group in {'G','D','C'} else 200
+        ceiling=350 if group in emu_prefixes(first_day) else 200
         too_fast=length*3.6>ceiling*cruise_seconds
         origin_lines=self.visits[s].keys()
         destination_lines=self.visits[n].keys()
         common=tuple(sorted(origin_lines & destination_lines))
-        fast=group in {'G','D','C','S'}
+        fast=group in fast_prefixes(first_day)
         saving=max(3000,.12*length) if too_fast else max(8000,.25*length)
         reference=None
         if not too_fast:
@@ -718,6 +744,7 @@ def save_fallbacks(out,runs,locations,calendar):
     with closing(sqlite3.connect(TIMETABLE)) as db:
         ordinary=conventional_trips(db)
         high_speed=high_speed_trips(db)
+        first_days=trip_first_days(db)
         donors=DonorRoutes(runs,inherited_shapes(db))
     fast_network=TrackNetwork(original_shapes(include=high_speed, exclude=ordinary))
     network=TrackNetwork(original_shapes())
@@ -726,6 +753,9 @@ def save_fallbacks(out,runs,locations,calendar):
         curve,times,anchors=indexed_profile(trip) if shape else ([],[],[])
         legs=inferred_route(trip)[1] if shape.startswith('inferred:') else None
         is_hsr=trip in high_speed
+        first_day=first_days.get(trip,'')
+        emu=emu_prefixes(first_day)
+        fast_set=fast_prefixes(first_day)
         for seq,((s,_,dep),(n,arr,next_dep)) in enumerate(zip(calls,calls[1:])):
             if seq+2<len(calls): arr=min(arr,next_dep)
             i,j=bisect_right(times,dep),bisect_left(times,arr)
@@ -757,10 +787,10 @@ def save_fallbacks(out,runs,locations,calendar):
                     length=distances[-1]
                     first_visit=early_station_pass(path,distances,end)
                     group=runs[trip][0][:1]
-                    limit=380 if group in 'GDC' else 220
+                    limit=380 if group in emu else 220
                     if (first_visit is not None or length*3.6>(arr-dep)*limit
                             or (mileages and all(length-m>max(5000,.18*m) for m in mileages))):
-                        tile_kind,tile_path=tiles.route(s,n,start,end,group not in 'GDCS',prefer_hsr=is_hsr)
+                        tile_kind,tile_path=tiles.route(s,n,start,end,group not in fast_set,prefer_hsr=is_hsr)
                         options=[]
                         if tile_kind=='底图推测':
                             options.append((tile_kind,tile_path))
@@ -783,11 +813,11 @@ def save_fallbacks(out,runs,locations,calendar):
                                 kind,path=alt_kind,alt
                                 break
                 if kind=='站间示意':
-                    kind,path=tiles.route(s,n,start,end,runs[trip][0][:1] not in {'G','D','C','S'},prefer_hsr=is_hsr)
+                    kind,path=tiles.route(s,n,start,end,runs[trip][0][:1] not in fast_set,prefer_hsr=is_hsr)
                     if kind in {'底图推测','站序示意'}:
                         length=sum(metres(a,b) for a,b in zip(path,path[1:]))
                         speed=length*3.6/(arr-dep)
-                        if speed>(380 if runs[trip][0].startswith(('G','D','C')) else 220):
+                        if speed>(380 if runs[trip][0][:1] in emu else 220):
                             kind,path='站间示意',[start,end]
                 if kind in {'站间示意','站序示意'}:
                     prefix=runs[trip][0][0]
@@ -795,11 +825,11 @@ def save_fallbacks(out,runs,locations,calendar):
                     if donor:
                         length=sum(metres(a,b) for a,b in zip(donor,donor[1:]))
                         known=tiles.visits[s].keys() & tiles.visits[n].keys()
-                        if (length*3.6/(arr-dep)<=(380 if prefix in 'GDC' else 220)
+                        if (length*3.6/(arr-dep)<=(380 if prefix in emu else 220)
                                 and (not known or any(tiles.fits_line(name,s,n,donor) for name in known))):
                             kind,path='同类车径路推测',donor
                 if kind in {'站间示意','站序示意'}:
-                    fast='hsr' if is_hsr else (prefix in 'GDCS')
+                    fast='hsr' if is_hsr else (prefix in fast_set)
                     lines=tuple(sorted(tiles.visits[s].keys() & tiles.visits[n].keys()))
                     kind,path=corridors.station_route(s,n,start,end,fast,lines)
                     if not path:
@@ -820,7 +850,7 @@ def save_fallbacks(out,runs,locations,calendar):
             if kind in {'时刻推算','路网推测'}:
                 mileages=tiles.station_distances(s,n)
                 cleaned=simplify_leg([tuple(p) for p in path], arr-dep,
-                                     380 if runs[trip][0][:1] in 'GDC' else 220, mileages)
+                                     380 if runs[trip][0][:1] in emu else 220, mileages)
                 if cleaned:
                     kind,path='轨迹去绕行推测',cleaned
             if kind=='路网推测':
@@ -828,7 +858,7 @@ def save_fallbacks(out,runs,locations,calendar):
                 candidate=(tiles.conventional_parallel_route(corridors,s,n,path,arr-dep)
                            if trip in ordinary else None)
                 if not candidate:
-                    candidate=tiles.compare_fallback(corridors,donors,s,n,start,end,path,arr-dep,group,prefer_hsr=is_hsr)
+                    candidate=tiles.compare_fallback(corridors,donors,s,n,start,end,path,arr-dep,group,prefer_hsr=is_hsr,first_day=first_day)
                 if candidate:
                     kind,path=candidate
             if is_hsr and kind in {'路网推测','径路不确定'}:
