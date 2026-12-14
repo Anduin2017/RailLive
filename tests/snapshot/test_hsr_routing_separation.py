@@ -32,6 +32,13 @@ class HighSpeedRoutingSeparationTest(unittest.TestCase):
             reverse=True,
         )
 
+    def trip_for_leg(self, number, origin, dest):
+        for trip in self.active_trips(number):
+            stops = [self.names[c[0]] for c in self.runs[trip][3]]
+            if any(stops[i] == origin and stops[i + 1] == dest for i in range(len(stops) - 1)):
+                return trip
+        return self.active_trips(number)[0]
+
     def leg_geometry(self, trip, origin, dest):
         _, _, shape, calls = self.runs[trip]
         stops = [self.names[c[0]] for c in calls]
@@ -104,7 +111,7 @@ class HighSpeedRoutingSeparationTest(unittest.TestCase):
         ]
         for number, origin, dest, lo, hi in cases:
             with self.subTest(number=number, leg=f'{origin}->{dest}'):
-                trip = self.active_trips(number)[0]
+                trip = self.trip_for_leg(number, origin, dest)
                 self.assertIn(trip, self.high_speed)
                 kind, path, km = self.leg_geometry(trip, origin, dest)
                 if path is not None:
@@ -134,7 +141,7 @@ class HighSpeedRoutingSeparationTest(unittest.TestCase):
             ('C732', '彭山', '成都东'),
         ]:
             with self.subTest(number=number):
-                trip = self.active_trips(number)[0]
+                trip = self.trip_for_leg(number, origin, dest)
                 self.assertNotIn(trip, self.high_speed)
                 kind, path, _ = self.leg_geometry(trip, origin, dest)
                 self.assertIsNotNone(path, (number, kind))

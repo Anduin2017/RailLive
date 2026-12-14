@@ -1,4 +1,5 @@
 """Snapshot acceptance cases for reciprocal passes and split-route order changes."""
+from datetime import date
 from pathlib import Path
 import sys
 import unittest
@@ -11,12 +12,28 @@ from snapshot_case import case_day
 class TrainRelationsTest(unittest.TestCase):
     day = case_day()
 
-    def view(self, number):
-        trip = next(i for i, row in timetable()[0].items() if row[0] == number)
-        return relations(trip, self.day)
+    def view(self, number, day=None):
+        runs, calendar, _ = timetable()
+        use_day = day or self.day
+        ordinal = date.fromisoformat(use_day).toordinal()
+        cands = [i for i, row in runs.items() if row[0] == number]
+        trip = next((i for i in cands if ordinal in calendar.get(runs[i][1], ())), cands[0])
+        return relations(trip, use_day)
 
-    def pair(self, number, other):
-        view = self.view(number)
+    def pair(self, number, other, day=None):
+        runs, calendar, _ = timetable()
+        use_day = day
+        if use_day is None:
+            common = set()
+            for i, row in runs.items():
+                if row[0] != number:
+                    continue
+                s1 = calendar.get(row[1], set())
+                for j, row2 in runs.items():
+                    if row2[0] == other:
+                        common |= s1 & calendar.get(row2[1], set())
+            use_day = date.fromordinal(max(common)).isoformat() if common else self.day
+        view = self.view(number, use_day)
         idx, peer = next((i, p) for i, p in enumerate(view['peers'])
                          if p['number'] == other and p['offset'] == 0)
         return peer, [e for e in view['events'] if e['peer'] == idx]
