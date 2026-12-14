@@ -295,7 +295,7 @@ def overview(db, trip, day):
                     t,s=curves[idx]
                     if idx!=previous+1 and samples: samples.append([samples[-1][0]+0.001,None])
                     samples.append([t+shift,s]); previous=idx
-                peers[-1]['curve']=thin(samples)
+                peers[-1]['curve']=thin(samples,60)
             for p,q in inversions:
                 ev=order_event(p,q,shared,calls,visits,own,anchors,curves,other_anchors,shift,names)
                 ev['peer']=peer
@@ -303,8 +303,8 @@ def overview(db, trip, day):
     return dict(peers=peers,events=events)
 
 
-def thin(samples):
-    """Bound distance error of the transmitted piecewise-linear trace to 3 m."""
+def thin(samples, tolerance=3):
+    """Bound distance error of the transmitted piecewise-linear trace to tolerance metres."""
     result=[]
     i=0
     while i<len(samples):
@@ -317,7 +317,7 @@ def thin(samples):
             if dt<=0: break
             slope=(samples[j][1]-samples[i][1])/dt
             if not low<=slope<=high: break
-            low=max(low,slope-3/dt); high=min(high,slope+3/dt)
+            low=max(low,slope-tolerance/dt); high=min(high,slope+tolerance/dt)
             j+=1
         result.append(samples[i])
         if j>i+1: result.append(samples[j-1])
