@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import zlib
 
+from departure_paths import trip_first_days
 from infer_routes import infer_routes
 from server import DB, ROOT, GRAPH, load_trip_stops, motion_lines
 
@@ -76,12 +77,13 @@ def main():
     out.execute('CREATE INDEX by_block ON blocks(block)')
     out.commit()
     print('Indexed directed track blocks',len(blocks),flush=True)
+    first_days=trip_first_days(src)
     worker=subprocess.Popen(['node',str(ROOT/'relation-profile.cjs')],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
     try:
         def profile(trip,number,geometry,legs=None):
             stops,_=load_trip_stops(src,trip,number)
             if len(geometry)<2 or len(stops)<2: return
-            record=dict(number=number,geometry=geometry,inferredLegs=legs,stops=stops,motionLines=motion_lines(src,trip))
+            record=dict(number=number,firstDay=first_days.get(trip,''),geometry=geometry,inferredLegs=legs,stops=stops,motionLines=motion_lines(src,trip))
             worker.stdin.write(json.dumps(record,separators=(',',':'))+'\n'); worker.stdin.flush()
             knots,anchors,metrics=json.loads(worker.stdout.readline())
             out.executemany('INSERT INTO leg_metrics VALUES(?,?,?,?)', ((trip,*leg) for leg in metrics))
