@@ -26,8 +26,8 @@ SOURCE_FILES = (
 )
 STAGES = (
     'import_gtfs', 'index_rail_map', 'build_cnrail', 'audit_cnrail',
-    'build_basemap_tiles', 'build_relations', 'region_live', 'station_symbols',
-    'space_tiles', 'audit_live',
+    'build_basemap_tiles', 'build_osm_rail_tiles', 'build_relations', 'region_live',
+    'station_symbols', 'space_tiles', 'audit_live',
 )
 OPTIONAL_SUPPLEMENT_TABLES = frozenset({'train_numbers.txt'})
 
@@ -137,6 +137,7 @@ def build(source, snapshot, site):
             else:
                 shutil.copy2(src, dst)
         shutil.copy2(ROOT / 'inputs/line-facts.json', staging / 'data/line-facts.json')
+        shutil.copy2(ROOT / 'inputs/osm-rail.json', staging / 'data/osm-rail.json')
         supplement = source / 'data/12306-timetable.zip'
         if supplement.exists():
             apply_timetable_update(staging / 'data/output_gtfs.zip', supplement)
@@ -144,7 +145,12 @@ def build(source, snapshot, site):
                                     json.loads((ROOT / 'inputs/stop-times.json').read_text()))
         (staging / 'space-time').mkdir()
         prepare(app, staging)
-        env = dict(os.environ, PYTHONHASHSEED='0', PYTHONUNBUFFERED='1')
+        env = dict(
+            os.environ,
+            PYTHONHASHSEED='0',
+            PYTHONUNBUFFERED='1',
+            RAILLIVE_OSM_CACHE_DIR=os.environ.get('RAILLIVE_OSM_CACHE_DIR', str(ROOT / 'inputs/cache')),
+        )
         for stage in STAGES:
             print(f'Rebuilding {stage}', flush=True)
             subprocess.run([sys.executable, str(app / (stage + '.py'))], check=True, env=env)

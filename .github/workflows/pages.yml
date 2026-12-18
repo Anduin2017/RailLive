@@ -30,6 +30,34 @@ jobs:
           python3 -m compileall -q backend tools tests
           for file in web/*.js; do node --check "$file"; done
           python3 -m unittest discover -s tests/snapshot -p test_source_inputs.py
+      - name: Cache OSM railway geometries
+        if: github.event_name != 'pull_request'
+        uses: actions/cache@v4
+        with:
+          path: inputs/cache
+          key: osm-rail-${{ hashFiles('inputs/osm-rail.json') }}
+      - name: Prepare OSM railway compiler and source archive
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          python3 -m pip install --quiet shapely
+          mkdir -p inputs/cache
+          read -r filename sha url < <(python3 -c "import json; m=json.load(open('inputs/osm-rail.json')); print(m['filename'], m['sha256'], m['url'])")
+          target="inputs/cache/$filename"
+          if [[ ! -f "$target" ]]; then
+            if curl --fail --silent --show-error --location --retry 3 --max-time 180 --output "$target.tmp" -- "$url"; then
+              printf '%s  %s\n' "$sha" "$target.tmp" | sha256sum --check
+              mv "$target.tmp" "$target"
+            else
+              rm -f "$target.tmp"
+              echo "Pinned OSM Release asset not yet published at $url; extracting from OSM PBF fallback..."
+              python3 -m pip install --quiet osmium
+              curl --fail --silent --show-error --location --retry 3 --max-time 600 -o "$RUNNER_TEMP/china-latest.osm.pbf" https://download.openstreetmap.fr/extracts/asia/china-latest.osm.pbf
+              curl --fail --silent --show-error --location --retry 3 --max-time 600 -o "$RUNNER_TEMP/taiwan-latest.osm.pbf" https://download.geofabrik.de/asia/taiwan-latest.osm.pbf
+              python3 tools/extract_osm_rail.py "$RUNNER_TEMP/china-latest.osm.pbf" "$RUNNER_TEMP/taiwan-latest.osm.pbf" --output "$target"
+              echo "RAILLIVE_OSM_ALLOW_UNPINNED=1" >> "$GITHUB_ENV"
+            fi
+          fi
       - name: Build and verify the static site
         if: github.event_name != 'pull_request'
         id: build

@@ -5,6 +5,7 @@
 /snapshot/
 /dist/
 /build/
+/inputs/cache/
 __pycache__/
 *.py[cod]
 .venv/
