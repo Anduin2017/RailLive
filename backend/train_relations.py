@@ -282,7 +282,8 @@ def overview(db, trip, day):
                 gaps.append([names[s],aa if i and j else None,ba-aa if i and j else None,
                              ad if i<len(calls)-1 and j<len(visits)-1 else None,
                              bd-ad if i<len(calls)-1 and j<len(visits)-1 else None])
-            peers.append(dict(id=other,number=label,offset=offset,spans=shared,gaps=gaps))
+            rounded_spans=[[[round(a),round(b)] for a,b in sp] for sp in shared]
+            peers.append(dict(id=other,number=label,offset=offset,spans=rounded_spans,gaps=gaps))
             if shared:
                 ranges=[(s[0][1]-1,s[-1][1]+1) for s in shared]
                 # Sparse absolute samples; keep neighbors of each retained point for interpolation.

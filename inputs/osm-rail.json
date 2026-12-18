@@ -1,0 +1,12 @@
+{
+  "version": "2026-12-17",
+  "filename": "osm-rail-china-20261217.ndjson.xz",
+  "bytes": 14063004,
+  "sha256": "dc186146eae341f28d5054005075adf867d020c666831d32a3bd823115d5bf7d",
+  "features": 460364,
+  "url": "https://github.com/Anduin2017/RailLive/releases/download/osm-rail-20261217/osm-rail-china-20261217.ndjson.xz",
+  "sources": [
+    "https://download.openstreetmap.fr/extracts/asia/china-latest.osm.pbf",
+    "https://download.geofabrik.de/asia/taiwan-latest.osm.pbf"
+  ]
+}

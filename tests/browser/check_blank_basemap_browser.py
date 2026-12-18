@@ -12,11 +12,11 @@ async def switch(ev, wait):
         const manager=map._requestManager, transform=manager.transformRequest.bind(manager);
         manager.transformRequest=(url,type)=>{if(type==='Tile')requested.push(url);return transform(url,type)};
         void map.jumpTo({center:toMapCoordinates([120.62,31.32]),zoom:10});""")
-    await wait("map.loaded() && map.queryRenderedFeatures({layers:['rail_hsr2_zoomto11','rail_r2','rail_rr2']}).length")
+    await wait("map.loaded() && map.queryRenderedFeatures({layers:['osm_rail_hsr_low','osm_rail_r_low','osm_rail_rr_low']}).length")
     await wait("map.getLayer('region-heading') && map.queryRenderedFeatures({layers:['region-heading']}).length")
     await ev("void map.jumpTo({center:toMapCoordinates([118.80,32.05]),zoom:9})")
-    await wait("map.loaded() && requested.some(url=>url.includes('/map/railway/'))")
-    assert await ev("requested.every(url=>url.includes('/map/railway/'))"), await ev("requested")
+    await wait("map.loaded() && requested.some(url=>url.includes('/map/railway/') || url.includes('/map/osm-rail/'))")
+    assert await ev("requested.every(url=>url.includes('/map/railway/') || url.includes('/map/osm-rail/'))"), await ev("requested")
     assert await ev("!map.getLayer('water') && !map.getSource('eox-sentinel-satellite')")
     assert await ev("""(()=>{document.querySelector('#satellite-basemap').click();
         const installed=Boolean(map.getLayer('eox-sentinel-satellite'));

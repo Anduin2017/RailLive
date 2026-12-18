@@ -11,6 +11,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from build_from_source import apply_stop_time_corrections, apply_timetable_update
+from extract_osm_rail import canonicalize_name, clean_line_name, pick_primary_name
 from snapshot.import_gtfs import import_trip_numbers, repair_overnight_arrivals
 
 
@@ -147,3 +148,20 @@ class SourceInputsTest(unittest.TestCase):
             self.assertEqual(repair_overnight_arrivals(db), 0)
             self.assertEqual(db.execute('SELECT arrival FROM times WHERE seq=2 ORDER BY trip').fetchall(),
                              [('71:59:00',), ('24:14:00',), ('23:59:00',)])
+
+    def test_osm_line_name_cleaning_and_canonical_matching(self):
+        self.assertEqual(clean_line_name('京沪高速线（上行）'), '京沪高速线')
+        self.assertEqual(clean_line_name('台灣高速鐵路(南向)'), '台灣高速鐵路')
+        self.assertEqual(clean_line_name('縱貫線(北上)'), '縱貫線')
+        self.assertEqual(clean_line_name('縱貫線 (南下)'), '縱貫線')
+        canonical = {'京沪高速线', '沪宁城际线', '青藏线', '兰新线'}
+        self.assertEqual(canonicalize_name('京沪高铁', canonical), '京沪高速线')
+        self.assertEqual(canonicalize_name('沪宁城际铁路', canonical), '沪宁城际线')
+        self.assertEqual(canonicalize_name('青藏铁路', canonical), '青藏线')
+        primary, lines = pick_primary_name(
+            {'name:zh': '京沪高铁（下行）'},
+            [('京沪高速铁路', True, True, 500), ('沪昆高速线', True, True, 400)],
+            canonical,
+        )
+        self.assertEqual(primary, '京沪高速线')
+        self.assertIn('京沪高速线', lines)

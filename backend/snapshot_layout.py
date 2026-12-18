@@ -5,7 +5,7 @@ import re
 
 
 PUBLIC_MAP = (
-    'tiles', 'split-style.json', 'rail-detail.geojson', 'railway', 'scenery', 'fonts',
+    'tiles', 'split-style.json', 'rail-detail.geojson', 'railway', 'osm-rail', 'scenery', 'fonts',
     'sprite.png', 'sprite.json', 'sprite@2x.png', 'sprite@2x.json', 'station-symbols',
 )
 DATA = (

@@ -1649,7 +1649,7 @@ async function start() {
   }
   map = new mapboxgl.Map({
     container: 'map', style, fadeDuration: 0, dragRotate: false,
-    center: [105, 35], zoom: 3.8, minZoom: 2, maxZoom: 15,
+    center: [105, 35], zoom: 3.8, minZoom: 2, maxZoom: 17,
     renderWorldCopies: false, attributionControl: false, transformRequest: alignSatelliteRequest,
     localIdeographFontFamily: 'Noto Sans CJK SC, sans-serif'
   });
@@ -1698,7 +1698,7 @@ async function start() {
     const params = new URLSearchParams(location.search);
     const view = params.get('view')?.split(',').map(Number);
     const hasExplicitView = view?.length===3 && view.every(Number.isFinite) && Math.abs(view[0])<=180 &&
-        Math.abs(view[1])<=80 && view[2]>=2 && view[2]<=15;
+        Math.abs(view[1])<=80 && view[2]>=2 && view[2]<=17;
     const hasDeepLink = hasSelectionParam(params);
     if (hasExplicitView) {
       map.jumpTo({center:toMapCoordinates(view),zoom:view[2]});
