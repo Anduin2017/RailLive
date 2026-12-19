@@ -52,10 +52,22 @@ function motionPath(points) {
     const s=segments[lo], f=Math.max(0,Math.min(1,(at-s.start)/s.size));
     return [s.x+(s.u-s.x)*f,s.y+(s.v-s.y)*f];
   }
+  function pointExtended(at) {
+    if (!segments.length) return [0,0];
+    if (at < 0) {
+      const s=segments[0], f=(at-s.start)/s.size;
+      return [s.x+(s.u-s.x)*f,s.y+(s.v-s.y)*f];
+    }
+    if (at > length) {
+      const s=segments[segments.length-1], f=(at-s.start)/s.size;
+      return [s.x+(s.u-s.x)*f,s.y+(s.v-s.y)*f];
+    }
+    return point(at);
+  }
   function between(start,end) {
     return [point(start),...segments.filter(s=>s.end>start && s.end<end).map(s=>[s.u,s.v]),point(end)];
   }
-  return {project, point, between, length};
+  return {project, point, pointExtended, between, length};
 }
 
 function motionSections(path, lines) {

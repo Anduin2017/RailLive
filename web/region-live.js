@@ -122,10 +122,11 @@ const regionLive = (() => {
       ...text,'text-field':['to-string',['get','count']],'text-allow-overlap':true},paint:{'text-color':'#ffffff'}},before);
     map.addLayer({id:layers[2],type:'symbol',source:id,filter:visibleFilter(layers[2]),layout:{
       'icon-image':trainClassStyle(true),'icon-allow-overlap':true,'icon-ignore-placement':true,
-      'icon-rotate':['get','bearing'],'icon-rotation-alignment':'map'}},before);
+      'icon-rotate':['get','bearing'],'icon-rotation-alignment':'map'},paint:{
+      'icon-opacity':['coalesce',['get','opacity'],1]}},before);
     map.addLayer({id:layers[1],type:'symbol',source:id,minzoom:8,filter:visibleFilter(layers[1]),layout:{
       ...text,'symbol-sort-key':['case',['get','priority'],0,1],'text-field':['get','label'],...liveTrainLabelPlacement,'text-max-width':24,'text-padding':2
-    },paint:{'text-color':'#17343a','text-halo-color':'white','text-halo-width':1.6}},map.getLayer('selected-train-caption') ? 'selected-train-caption' : stationSymbols.nameLayers[0]);
+    },paint:{'text-color':'#17343a','text-halo-color':'white','text-halo-width':1.6,'text-opacity':['coalesce',['get','opacity'],1]}},map.getLayer('selected-train-caption') ? 'selected-train-caption' : stationSymbols.nameLayers[0]);
     return map.getSource(id);
   }
 
@@ -153,22 +154,32 @@ const regionLive = (() => {
     const at=peerDistance(run.curve,t);
     if (at===null) return null;
     const path=run.path;
-    const {coord:raw,i}=indexedTrackPoint(path,at);
+    const {i}=indexedTrackPoint(path,at);
     const departure=run.departures.findLast(([sec])=>sec<=t);
-    const project=s=>indexedTrackPoint(path,s).coord;
-    const coord=departure ? platformExit(project,departure[1],departure[2] || (departure[3] && toMapCoordinates(departure[3])),at) : project;
-    const coordinate=coord===project ? raw : coord(at);
+    const project=s=>extendedTrackPoint(path,s);
+    const baseCoord=departure ? platformExit(project,departure[1],departure[2] || (departure[3] && toMapCoordinates(departure[3])),at) : project;
+    const coord=leftTrackCurve(baseCoord,run);
+    const coordinate=coord(at);
     const [,x,y]=path[i],[,u,v]=path[i+1];
-    const bearing=Math.atan2((u-x)*Math.cos(coordinate[1]*Math.PI/180),v-y)*180/Math.PI;
+    const fallbackBearing=Math.atan2((u-x)*Math.cos(coordinate[1]*Math.PI/180),v-y)*180/Math.PI;
+    const bearing=trackBearingAt(coord,at,30) ?? fallbackBearing;
     const parked=run.stops.some(([,a,b])=>a<=t && t<b);
+    const departedAt=departure ? Math.max(run.start,departure[0]) : run.start;
+    const nextArrival=run.arrivals?.find(([sec])=>sec>t)?.[0];
+    const arrivingAt=Number.isFinite(nextArrival) ? Math.min(run.end,nextArrival) : run.end;
+    const opacity=parked ? 1 : stationFadeOpacity(t,departedAt,arrivingAt);
     let speedKmh=null;
     if (!parked) {
       const a=peerDistance(run.curve,t-1), b=peerDistance(run.curve,t+1);
       if (a!==null && b!==null && b>=a) speedKmh=(b-a)*1.8;
     }
-    return {type:'Feature',geometry:{type:'Point',coordinates:coordinate},
-      properties:{id:run.id,number:run.number,prefix:run.number[0],day:run.day,parked,bearing,speedKmh,label:runLabel(run,t),
-        priority:Boolean(focus?.edges?.has(edgeKey(x,y,u,v)))}};
+    return {
+      feature:{type:'Feature',geometry:{type:'Point',coordinates:coordinate},
+        properties:{id:run.id,number:run.number,prefix:run.number[0],day:run.day,parked,bearing,opacity,speedKmh,label:runLabel(run,t),
+          priority:Boolean(focus?.edges?.has(edgeKey(x,y,u,v)))}},
+      at,
+      coord
+    };
   }
   function cluster(features, zoom) {
     if (zoom>=8) return features;
@@ -235,7 +246,7 @@ const regionLive = (() => {
       const t=(time-run.midnight)/1000;
       if (t<arrival || t>=until) return false;
       if (!boardSwitch.checked) return true;
-      const coord=position || (gtfs && toMapCoordinates(gtfs)) || (run.path && locate(run,t)?.geometry.coordinates);
+      const coord=position || (gtfs && toMapCoordinates(gtfs)) || (run.path && locate(run,t)?.feature.geometry.coordinates);
       if (!coord) return false;
       if (!groups.has(station)) groups.set(station,[]);
       const terminal=Boolean(run.terminal);
@@ -246,44 +257,40 @@ const regionLive = (() => {
     if (zoom>=8 && boardSwitch.checked) for (const call of entry.stationCalls || []) addCall(call,call.stop);
     const displaying=new Set();
     for (const run of entry.display || []) {
-      const pose=displayMotion(run,(time-run.midnight)/1000);
+      const sec=(time-run.midnight)/1000;
+      const pose=displayMotion(run,sec);
       if (!pose) continue;
       const key=runKey(run.id,run.day);
       displaying.add(key);
       if (focus?.selected===key) continue;
-      const coord=pose.coord(pose.at);
+      const curve=leftTrackCurve(pose.coord,run);
+      const coord=curve(pose.at);
       if (zoom>=8 && !inView(coord)) continue;
-      const a=pose.coord(pose.at-60), b=pose.coord(pose.at+60);
-      const bearing=Math.atan2((b[0]-a[0])*Math.cos(coord[1]*Math.PI/180),b[1]-a[1])*180/Math.PI;
+      const bearing=trackBearingAt(curve,pose.at,30) ?? 0;
+      const opacity=stationFadeOpacity(sec,run.start,run.end);
       const head={type:'Feature',geometry:{type:'Point',coordinates:coord},properties:{
-        id:run.id,day:run.day,number:run.number,prefix:run.number[0],parked:false,priority:false,bearing,
+        id:run.id,day:run.day,number:run.number,prefix:run.number[0],parked:false,priority:false,bearing,opacity,
         speedKmh:Number.isFinite(pose.speed) ? pose.speed : null,
         label:trainLabel(run.number,run.next,run.destination)}};
       features.push(head);
-      paths.set(head,{pose});
+      paths.set(head,{at:pose.at,coord:curve});
     }
     for (const run of entry.runs) {
       const key=runKey(run.id,run.day);
       if (zoom>=8 && run.stops.some(stop=>addCall(run,stop))) continue;
       if (displaying.has(key) || focus?.selected===key) continue;
-      const f=locate(run,(time-run.midnight)/1000);
-      if (f) {
-        if (zoom>=8 && !inView(f.geometry.coordinates)) continue;
-        features.push(f);
-        paths.set(f,run);
+      const located=locate(run,(time-run.midnight)/1000);
+      if (located) {
+        if (zoom>=8 && !inView(located.feature.geometry.coordinates)) continue;
+        features.push(located.feature);
+        paths.set(located.feature,located);
       }
     }
     syncBadges(groups,time);
     const visible=cluster(features,zoom).flatMap(head=>{
-      const run=paths.get(head);
-      if (!run || head.properties.parked) return [head];
-      if (run.pose) return trainCarriages(head,run.pose.at,run.pose.coord,0);
-      const t=(time-run.midnight)/1000;
-      const at=peerDistance(run.curve,t);
-      const departure=run.departures.findLast(([sec])=>sec<=t);
-      const project=s=>indexedTrackPoint(run.path,s).coord;
-      const coord=departure ? platformExit(project,departure[1],departure[2] || (departure[3] && toMapCoordinates(departure[3])),at) : project;
-      return trainCarriages(head,at,coord,visibleTailStart(run,t));
+      const pose=paths.get(head);
+      if (!pose || head.properties.parked) return [head];
+      return trainCarriages(head,pose.at,pose.coord,-Infinity);
     });
     src.setData({type:'FeatureCollection',features:visible});
     lastTrains=features.map(f=>({
