@@ -67,6 +67,7 @@ function trainMotionView(trip, host, runPicker) {
     navigation.setAttribute('aria-pressed',mode==='navigation');
     navigation.textContent=mode==='detached' ? '继续列车视角' : '列车视角';
     if (mode==='map' || mode==='navigation') {
+      if (typeof gpsLocate !== 'undefined') gpsLocate.unlockFollow();
       map.on('dragstart',detachCamera);
       map.on('resize',onResize);
     }
@@ -94,6 +95,16 @@ function trainMotionView(trip, host, runPicker) {
   const targetLabel=el('small',null,target), targetName=el('strong',null,target);
   const etaLabel=el('small',null,eta), etaValue=el('strong',null,eta);
   const note=el('small',null,hero,'journey-note');
+  const gpsNote=el('small',null,hero,'journey-gps');
+  gpsNote.hidden=true;
+  function syncGpsNote() {
+    const text=typeof gpsLocate !== 'undefined' && run
+      ? gpsLocate.selectedTrainBadge(trip.id, run.serviceDate)
+      : '';
+    gpsNote.textContent=text;
+    gpsNote.hidden=!text;
+  }
+  const unsubscribeGps=typeof gpsLocate !== 'undefined' ? gpsLocate.onUpdate(syncGpsNote) : null;
   const plan=el('section',null,details,'journey-plan');
   const planHeading=el('div',null,plan,'journey-header');
   el('h3','全程停站',planHeading);
@@ -152,6 +163,7 @@ function trainMotionView(trip, host, runPicker) {
     note.textContent=parked ? parked.name+' '+showTime(parked.departure)+' 开' :
       sample?.display?.kind || sample?.line?.name || (!sample && !waiting && !finished ? '本区间仅展示计划时刻' : '');
     note.hidden=!note.textContent;
+    syncGpsNote();
     const percent=fraction(sec)*100;
     track.style.setProperty('--done',percent+'%');
     track.setAttribute('aria-valuenow',Math.round(percent));
@@ -200,7 +212,13 @@ function trainMotionView(trip, host, runPicker) {
     focusedKey=null;
     regionLive.setFocus(null);
     hero.hidden=details.hidden=true;
+    gpsNote.textContent='';
+    gpsNote.hidden=true;
     changeCamera('static');
+  }
+  function destroy() {
+    clear();
+    if (unsubscribeGps) unsubscribeGps();
   }
   function draw(updatePanel=true) {
     if (!run) return;
@@ -307,7 +325,17 @@ function trainMotionView(trip, host, runPicker) {
     }
     draw();
   }
-  return {update,clear,draw,detachCamera,selectOnMap() {
+  return {update,clear,destroy,draw,detachCamera,detachForGps() {
+    if (cameraMode==='map' || cameraMode==='navigation') detachCamera();
+  },liveSnapshot() {
+    if (!run || !position) return null;
+    const number=captionNumber || trip.number;
+    return {
+      id:trip.id,day:run.serviceDate,number,prefix:number?.[0] || '',
+      coord:position,bearing:heading,parked:Boolean(lastParked),
+      speedKmh:Number.isFinite(captionSpeed) ? captionSpeed : null,label:number
+    };
+  },selectOnMap() {
     changeCamera(followView.autoFollow ? 'map' : 'static');
   }};
 }
