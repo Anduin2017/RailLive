@@ -8,5 +8,6 @@
   "sources": [
     "https://download.openstreetmap.fr/extracts/asia/china-latest.osm.pbf",
     "https://download.geofabrik.de/asia/taiwan-latest.osm.pbf"
-  ]
+  ],
+  "mirrorUrl": "https://github.com/Cicibot2026/RailLive/releases/download/osm-rail-20261217/osm-rail-china-20261217.ndjson.xz"
 }

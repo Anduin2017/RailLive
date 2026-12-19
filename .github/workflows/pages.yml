@@ -42,21 +42,29 @@ jobs:
         run: |
           python3 -m pip install --quiet shapely
           mkdir -p inputs/cache
-          read -r filename sha url < <(python3 -c "import json; m=json.load(open('inputs/osm-rail.json')); print(m['filename'], m['sha256'], m['url'])")
+          read -r filename sha url mirror < <(python3 -c "import json; m=json.load(open('inputs/osm-rail.json')); print(m['filename'], m['sha256'], m['url'], m.get('mirrorUrl', ''))")
           target="inputs/cache/$filename"
           if [[ ! -f "$target" ]]; then
-            if curl --fail --silent --show-error --location --retry 3 --max-time 180 --output "$target.tmp" -- "$url"; then
-              printf '%s  %s\n' "$sha" "$target.tmp" | sha256sum --check
-              mv "$target.tmp" "$target"
-            else
+            for candidate in "$url" "$mirror"; do
+              [[ -z "$candidate" ]] && continue
+              if curl --fail --silent --show-error --location --retry 3 --max-time 180 --output "$target.tmp" -- "$candidate"; then
+                printf '%s  %s\n' "$sha" "$target.tmp" | sha256sum --check
+                mv "$target.tmp" "$target"
+                break
+              fi
               rm -f "$target.tmp"
-              echo "Pinned OSM Release asset not yet published at $url; extracting from OSM PBF fallback..."
-              python3 -m pip install --quiet osmium
-              curl --fail --silent --show-error --location --retry 3 --max-time 600 -o "$RUNNER_TEMP/china-latest.osm.pbf" https://download.openstreetmap.fr/extracts/asia/china-latest.osm.pbf
-              curl --fail --silent --show-error --location --retry 3 --max-time 600 -o "$RUNNER_TEMP/taiwan-latest.osm.pbf" https://download.geofabrik.de/asia/taiwan-latest.osm.pbf
-              python3 tools/extract_osm_rail.py "$RUNNER_TEMP/china-latest.osm.pbf" "$RUNNER_TEMP/taiwan-latest.osm.pbf" --output "$target"
-              echo "RAILLIVE_OSM_ALLOW_UNPINNED=1" >> "$GITHUB_ENV"
+            done
+          fi
+          if [[ ! -f "$target" ]]; then
+            echo "Pinned OSM Release asset unavailable; extracting from OSM PBF fallback..."
+            python3 -m pip install --quiet osmium
+            curl --fail --silent --show-error --location --retry 3 --max-time 600 -o "$RUNNER_TEMP/china-latest.osm.pbf" https://download.openstreetmap.fr/extracts/asia/china-latest.osm.pbf
+            pbfs=("$RUNNER_TEMP/china-latest.osm.pbf")
+            if curl --fail --silent --show-error --location --retry 2 --max-time 300 -o "$RUNNER_TEMP/taiwan-latest.osm.pbf" https://download.geofabrik.de/asia/taiwan-latest.osm.pbf; then
+              pbfs+=("$RUNNER_TEMP/taiwan-latest.osm.pbf")
             fi
+            python3 tools/extract_osm_rail.py "${pbfs[@]}" --output "$target"
+            echo "RAILLIVE_OSM_ALLOW_UNPINNED=1" >> "$GITHUB_ENV"
           fi
       - name: Build and verify the static site
         if: github.event_name != 'pull_request'
