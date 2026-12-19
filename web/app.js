@@ -136,6 +136,20 @@ function indexedTrackPoint(path,at) {
   return {coord:toMapCoordinates([x+(u-x)*f,y+(v-y)*f]),i};
 }
 
+function extendedTrackPoint(path,at) {
+  if (path.length>=2 && at<path[0][0]) {
+    const [a,x,y]=path[0],[b,u,v]=path[1];
+    const f=(at-a)/(b-a||1);
+    return toMapCoordinates([x+(u-x)*f,y+(v-y)*f]);
+  }
+  if (path.length>=2 && at>path[path.length-1][0]) {
+    const [a,x,y]=path[path.length-2],[b,u,v]=path[path.length-1];
+    const f=(at-a)/(b-a||1);
+    return toMapCoordinates([x+(u-x)*f,y+(v-y)*f]);
+  }
+  return indexedTrackPoint(path,at).coord;
+}
+
 // Both the area map and the selected run sample the same offline display leg.
 function displayMotion(leg,t) {
   const duration=leg.end-leg.start, elapsed=t-leg.start;
@@ -145,7 +159,7 @@ function displayMotion(leg,t) {
   const at=elapsed<ramp ? cruise*elapsed*elapsed/(2*ramp)
     : left<ramp ? length-cruise*left*left/(2*ramp) : cruise*(elapsed-ramp/2);
   return {at,speed:3.6*cruise*Math.min(1,elapsed/ramp,left/ramp),display:leg,
-    coord:s=>indexedTrackPoint(leg.path,s).coord};
+    coord:s=>extendedTrackPoint(leg.path,s)};
 }
 
 function trainViewport() {
@@ -157,40 +171,106 @@ function trainViewport() {
   return ([x,y])=>x>=west-dx && x<=east+dx && y>=south-dy && y<=north+dy;
 }
 
-// Align the first metres of a departure with the platform on the basemap.
+// Align the first metres of a departure with a nearby single-line station icon.
+// Skip multi-yard hubs (>28 m offset) so trains never slide sideways across platforms.
 function platformExit(pointAt,start,station,at) {
   if (!station || at-start>5000) return pointAt;
   const p=pointAt(start), dx=station[0]-p[0], dy=station[1]-p[1];
-  const blend=Math.max(300,2*111200*Math.hypot(dx*Math.cos(p[1]*Math.PI/180),dy));
+  const offsetM=111200*Math.hypot(dx*Math.cos(p[1]*Math.PI/180),dy);
+  if (offsetM>28 || offsetM<0.5) return pointAt;
+  const blend=Math.max(180,offsetM*6);
   if (at-start>blend+1500) return pointAt;
   return s=>{
-    const q=pointAt(s), f=Math.max(0,Math.min(1,1-(s-start)/blend));
+    const q=pointAt(s);
+    const u=Math.max(0,Math.min(1,(s-start)/blend));
+    const f=1-u*u*(3-2*u);
     return [q[0]+f*dx,q[1]+f*dy];
   };
 }
 
-function visibleTailStart(run, seconds) {
-  let first=run.path[0][0];
-  for (const [departure,at] of run.departures) {
-    if (departure>seconds) break;
-    first=Math.max(first,at);
-  }
-  return first;
+// China Railway left-hand running: offset single-centerline trajectories 2.5 m left
+// (half of 5.0 m HSR double-track spacing) using a 120 m symmetric chord to keep
+// corners smooth. Automatically skipped once Phase 2 supplies directed OSM tracks.
+const railLeftOffsetMeters=2.5;
+const stationFadeSeconds=12;
+const physicalTrainLengthMeters=210;
+
+function usesSyntheticLeftOffset(meta) {
+  if (!meta) return true;
+  return !(meta.directedTrack || meta.osmRouted || meta.trackAligned);
 }
 
-function trainCarriages(head,at,pointAt,first=0,scale=1) {
+function leftTrackCurve(pointAt,metaOrOffset=true) {
+  const offset=typeof metaOrOffset==='number' ? metaOrOffset
+    : usesSyntheticLeftOffset(typeof metaOrOffset==='object' ? metaOrOffset : null) && metaOrOffset ? railLeftOffsetMeters : 0;
+  if (!offset) return pointAt;
+  const halfWindow=60;
+  return s=>{
+    const p=pointAt(s);
+    let a=pointAt(s+halfWindow), b=pointAt(s-halfWindow);
+    const cosLat=Math.max(0.15,Math.cos(p[1]*Math.PI/180));
+    let tx=(a[0]-b[0])*cosLat, ty=a[1]-b[1];
+    let len=Math.hypot(tx,ty);
+    if (len<1e-10) {
+      a=pointAt(s+15); b=pointAt(s-15);
+      tx=(a[0]-b[0])*cosLat; ty=a[1]-b[1];
+      len=Math.hypot(tx,ty);
+    }
+    if (len<1e-10) return p;
+    const nx=-ty/len, ny=tx/len;
+    return [p[0]+(nx*offset)/(111320*cosLat), p[1]+(ny*offset)/111320];
+  };
+}
+
+function trackBearingAt(pointAt,s,span=30) {
+  const p=pointAt(s), a=pointAt(s+span), b=pointAt(s-span);
+  const dx=(a[0]-b[0])*Math.cos(p[1]*Math.PI/180), dy=a[1]-b[1];
+  if (dx===0 && dy===0) return null;
+  return Math.atan2(dx,dy)*180/Math.PI;
+}
+
+function stationFadeOpacity(t,departedAt,arrivingAt) {
+  const ease=u=>u*u*(3-2*u);
+  let opacity=1;
+  if (Number.isFinite(departedAt)) {
+    const since=t-departedAt;
+    if (since>=0 && since<stationFadeSeconds) {
+      opacity=Math.min(opacity,0.08+0.92*ease(since/stationFadeSeconds));
+    }
+  }
+  if (Number.isFinite(arrivingAt)) {
+    const until=arrivingAt-t;
+    if (until>=0 && until<stationFadeSeconds) {
+      opacity=Math.min(opacity,0.08+0.92*ease(until/stationFadeSeconds));
+    }
+  }
+  return opacity;
+}
+
+function visibleTailStart(run, seconds) {
+  // Keep full train length visible on departure; smooth opacity handles station entry/exit.
+  return -Infinity;
+}
+
+function trainCarriages(head,at,pointAt,first=-Infinity,scale=1) {
   const parts=[head];
   const latitude=head.geometry.coordinates[1];
-  // Five 11 px coaches at 11.25 px pitch form a 56 px train. Distances
-  // are measured on the timetable path; its basemap grid scales by ~1.014.
-  const pitch=11.25*scale*40030228*Math.cos(latitude*Math.PI/180)/(512*2**map.getZoom()*1.014);
-  for (let car=1;car<5;car++) {
+  // Base 5-car 56 px consist at wide zooms; at high zoom (z>=14) grow smoothly to
+  // real ~210 m 8-car EMU length with every carriage independently sampled on the curve.
+  const metresPerPx=40030228*Math.cos(latitude*Math.PI/180)/(512*2**map.getZoom()*1.014);
+  const desiredPx=Math.max(56*scale,Math.min(260*scale,physicalTrainLengthMeters/metresPerPx));
+  const stepPx=(desiredPx>60*scale ? 10.6 : 11.25)*scale;
+  const cars=Math.max(5,Math.min(24,Math.round(desiredPx/stepPx)));
+  const pitch=stepPx*metresPerPx;
+  const tangentSpan=Math.max(12,pitch*0.45);
+  const {id,day,state,parked,prefix,opacity}=head.properties;
+  for (let car=1;car<cars;car++) {
     const s=at-car*pitch;
     if (s<first) break;
-    const coord=pointAt(s), ahead=pointAt(s+pitch*.45), behind=pointAt(Math.max(first,s-pitch*.45));
-    const bearing=Math.atan2((ahead[0]-behind[0])*Math.cos(coord[1]*Math.PI/180),ahead[1]-behind[1])*180/Math.PI;
-    const {id,day,state,parked,prefix}=head.properties;
-    parts.push({type:'Feature',geometry:{type:'Point',coordinates:coord},properties:{car,id,day,state,parked,bearing,prefix}});
+    const coord=pointAt(s);
+    const bearing=trackBearingAt(pointAt,s,tangentSpan) ?? head.properties.bearing;
+    parts.push({type:'Feature',geometry:{type:'Point',coordinates:coord},
+      properties:{car,id,day,state,parked,bearing,prefix,opacity:opacity ?? 1}});
   }
   return parts;
 }
@@ -1468,11 +1548,11 @@ function ensureSelectedTrainSource() {
     filter:['==','parked',false],layout:{
       'icon-image':trainBodyIcon('#7643b5'),'icon-size':selectedTrainScale,'icon-rotate':['get','bearing'],
       'icon-rotation-alignment':'map','icon-allow-overlap':true,'icon-ignore-placement':true
-    }},'trip-stop-name');
+    },paint:{'icon-opacity':['coalesce',['get','opacity'],1]}},'trip-stop-name');
   map.addLayer({id:'selected-train-caption',type:'symbol',source:'selected-train',filter:['has','caption'],layout:{
     'text-field':['get','caption'],'text-font':['Noto Sans Regular'],'text-size':12,
     ...liveTrainLabelPlacement,'text-max-width':128
-  },paint:{'text-color':'#492571','text-halo-color':'white','text-halo-width':1.6}},stationSymbols.nameLayers[0]);
+  },paint:{'text-color':'#492571','text-halo-color':'white','text-halo-width':1.6,'text-opacity':['coalesce',['get','opacity'],1]}},stationSymbols.nameLayers[0]);
   return map.getSource('selected-train');
 }
 

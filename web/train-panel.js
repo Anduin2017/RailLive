@@ -260,11 +260,10 @@ function trainMotionView(trip, host, runPicker) {
     }
     markerSource=source;
     const {at}=sample;
-    let coord=sample.coord || (s=>toMapCoordinates(model.path.point(s)));
-    if (sample.leg) {
-      const stop=calls.findLast(c=>c.depart<=sec);
-      if (stop) coord=platformExit(coord,sample.leg.sample(0).at,stop.mapPosition || (hasPosition(stop) && toMapCoordinates([stop.lon,stop.lat])),at);
-    }
+    let baseCoord=sample.coord || (s=>toMapCoordinates(model.path.pointExtended(s)));
+    const prevStop=sample.leg ? calls.findLast(c=>c.depart!==null && c.depart<=sec) : null;
+    if (prevStop) baseCoord=platformExit(baseCoord,sample.leg.sample(0).at,prevStop.mapPosition || (hasPosition(prevStop) && toMapCoordinates([prevStop.lon,prevStop.lat])),at);
+    const coord=leftTrackCurve(baseCoord,trip);
     const seconds=Math.floor((t-run.serviceMidnight)/1000);
     const speedKmh=Math.round(sample.speed);
     const activeNumber=activeTrainNumber(trip, calls, seconds);
@@ -283,8 +282,12 @@ function trainMotionView(trip, host, runPicker) {
     const track=sample.display || sample.leg || sample.dwellTrack || model?.path;
     const moved=at!==lastAt || track!==lastTrack;
     const parked=!sample.leg && !sample.display;
+    const nextStop=calls.find((s,i)=>i>0 && s.arrive!==null && s.arrive>sec);
+    const departedSec=sample.display ? sample.display.start : (prevStop?.depart ?? calls[0]?.depart);
+    const arrivingSec=sample.display ? sample.display.end : (nextStop?.arrive ?? calls.at(-1)?.arrive);
+    const opacity=parked ? 1 : stationFadeOpacity(sec,departedSec,arrivingSec);
     const zoomChanged=lastZoom!==map.getZoom();
-    if (!moved && caption===lastCaption && parked===lastParked && !zoomChanged) return;
+    if (!moved && caption===lastCaption && parked===lastParked && !zoomChanged && opacity===1) return;
     lastZoom=map.getZoom();
     lastAt=at;
     lastTrack=track;
@@ -292,18 +295,15 @@ function trainMotionView(trip, host, runPicker) {
     lastParked=parked;
     const firstPose=!position;
     position=coord(at);
-    const ahead=coord(at+60), behind=coord(at-60);
-    const bearing=Math.atan2((ahead[0]-behind[0])*Math.cos(position[1]*Math.PI/180),ahead[1]-behind[1])*180/Math.PI;
-    // A chord on the route smooths heading through polyline corners. It always
-    // points down the track, including during reverse playback or a time seek.
-    if (ahead[0]!==behind[0] || ahead[1]!==behind[1]) heading=bearing;
+    const bearing=trackBearingAt(coord,at,30);
+    if (bearing!==null) heading=bearing;
     heading ??= map.getBearing();
-    const head={type:'Feature',id:1,properties:{caption,bearing,parked,prefix:activeNumber[0]},geometry:{type:'Point',coordinates:position}};
+    const head={type:'Feature',id:1,properties:{caption,bearing:heading,parked,opacity,prefix:activeNumber[0]},geometry:{type:'Point',coordinates:position}};
     if (sample.leg && sample.leg!==lastLeg) {
       lastLeg=sample.leg;
       departureAt=sample.leg.sample(0).at;
     }
-    const features=parked ? [head] : trainCarriages(head,at,coord,sample.display ? 0 : departureAt,selectedTrainScale);
+    const features=parked ? [head] : trainCarriages(head,at,coord,-Infinity,selectedTrainScale);
     source.setData({type:'FeatureCollection',features});
     // Let wheel, pinch and zoom-button animations finish before re-anchoring.
     if ((moved || firstPose || zoomChanged) && !map.isZooming()) placeCamera();
