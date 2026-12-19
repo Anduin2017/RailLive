@@ -1656,6 +1656,7 @@ async function start() {
   bindMiddleButtonCamera(map);
   new ResizeObserver(() => map.resize()).observe(map.getContainer());
   map.addControl(new mapboxgl.NavigationControl({showCompass: false}), 'top-right');
+  map.addControl(gpsLocate.control, 'top-right');
   map.addControl(new mapboxgl.ScaleControl({unit: 'metric'}));
   map.addControl(new mapboxgl.AttributionControl({
     customAttribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · 铁路底图 <a href="http://cnrail.geogv.org/zhcn/">中国铁路地图</a> · 时刻表 <a href="https://github.com/wensimehrp/chinese-railway-gtfs">中国铁路 GTFS / CC BY 4.0</a>'
@@ -1694,6 +1695,7 @@ async function start() {
       'text-padding':5,'text-allow-overlap':true
     },paint:{'text-color':'#642f9d','text-halo-color':'#fff','text-halo-width':2}});
     setupBasemaps(layers,scenerySource);
+    gpsLocate.install();
     refreshRoute();
     const params = new URLSearchParams(location.search);
     const view = params.get('view')?.split(',').map(Number);

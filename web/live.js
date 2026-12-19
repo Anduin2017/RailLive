@@ -44,6 +44,7 @@ const liveTimeline = (() => {
     direction = rate;
     if (rate !== 0) resumeDirection = rate;
     render();
+    if (typeof gpsLocate !== 'undefined') gpsLocate.onTrainsUpdated();
   }
 
   function iso(time) {
@@ -189,6 +190,7 @@ const liveTimeline = (() => {
     const selected = schedule.runByKey(card.selected);
     if (!selected && card.selected) card.selected = null;
     card.motion.update(selected);
+    if (typeof gpsLocate !== 'undefined') gpsLocate.onSelectionChanged();
     const h = typeof spaceTime !== 'undefined' ? spaceTime.horizon() : null;
     const showCycleNote = Boolean(selected?.extended || (!selected && h && midnightMs > h.horizonMs && today.length));
     cycleNote.hidden = !showCycleNote;
@@ -319,8 +321,9 @@ const liveTimeline = (() => {
   }
 
   function detachTrip() {
-    card?.motion.clear();
+    card?.motion.destroy?.();
     card = null;
+    if (typeof gpsLocate !== 'undefined') gpsLocate.onSelectionChanged();
   }
 
   for (const button of directionButtons) {
@@ -378,6 +381,8 @@ const liveTimeline = (() => {
   }, {once:true});
   return {
     attachTrip, detachTrip, iso, midnight, time: now,
+    get isLive() { return live; },
+    get selectedTrain() { return card?.motion?.liveSnapshot?.() || null; },
     get trainCamera() { return card?.motion; },
     refreshPausedMap() { if (!direction) render(); },
     refreshCalendar() { render(); },
