@@ -6,6 +6,8 @@ from browser_driver import drive
 
 
 async def check(ev, wait):
+    # Pause live train GeoJSON updates so map.loaded() stays deterministic during peak daytime hours.
+    await ev("liveTimeline.jump(liveTimeline.time());")
     # 1. Confirm osm-rail source is active with maxzoom=12 and legacy rail layers are removed.
     meta = await ev("""(() => {
         const s = map.getStyle();

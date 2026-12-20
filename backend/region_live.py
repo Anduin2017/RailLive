@@ -9,6 +9,7 @@ from departure_paths import save_fallbacks
 from train_relations import unpack
 
 from index_rail_map import tile_coordinate
+from osm_route_tracks import FLAG_DIRECTED, FLAG_OSM_ROUTED, flags_for_range, load_display_route, load_shape_route
 from station_statistics import map_point
 from line_live import WINDOW, carriage_path, departure_anchors, indexed_profile, label_stops
 from train_relations import DAY, TRACKS, TIMETABLE, shape_path, timetable, unpack
@@ -151,17 +152,27 @@ def query_window(day, start, west, south, east, north):
                 continue
             t = start+offset*DAY
             curve, times, anchors = indexed_profile(trip)
-            distances, coords = shape_path(shape)
+            routed = load_shape_route(shape)
+            if routed:
+                distances, coords, spans, *_ = routed
+            else:
+                distances, coords = shape_path(shape)
+                spans = None
             samples, a, b = slice_window(curve,times,distances,coords,t)
+            valid_at = [at for _, at in samples if at is not None]
+            flags = flags_for_range(spans, min(valid_at), max(valid_at)) if spans and valid_at else 0
             anchors_in_window=departure_anchors(stops, anchors, t, t+WINDOW)
             places={dep:locations[s] for s,_,dep in stops}
             for anchor in anchors_in_window:
                 anchor.extend(places[anchor[0]])
-            result.append(dict(id=trip, number=number, day=date.fromordinal(service_day).isoformat(),
+            item = dict(id=trip, number=number, day=date.fromordinal(service_day).isoformat(),
                 start=stops[0][2], end=stops[-1][1], curve=samples, **label_stops(stops,names,t,t+WINDOW),
                 departures=anchors_in_window,
                 path=carriage_path(distances, coords, a, b, 90_000),
-                stops=[[names[s],arr,dep,s,*locations[s]] for s,arr,dep in stops[1:-1] if arr<t+WINDOW and dep>t and dep>arr]))
+                stops=[[names[s],arr,dep,s,*locations[s]] for s,arr,dep in stops[1:-1] if arr<t+WINDOW and dep>t and dep>arr])
+            if flags & FLAG_DIRECTED: item['directedTrack'] = True
+            if flags & FLAG_OSM_ROUTED: item['osmRouted'] = True
+            result.append(item)
         display=[]
         for trip,seq,offset,dep,arr,kind,blob in db.execute("""
             SELECT w.trip,w.seq,w.offset,l.start,l.end,l.kind,l.path FROM display_windows w
@@ -169,7 +180,12 @@ def query_window(day, start, west, south, east, north):
             """,(start,east,west,north,south)):
             number,service,_,stops=runs[trip]
             if day-offset in calendar[service]:
-                path=unpack(blob)
+                routed_disp = load_display_route(trip, seq)
+                if routed_disp:
+                    path, spans, _, _ = routed_disp
+                else:
+                    path = unpack(blob)
+                    spans = None
                 distances=[p[0] for p in path]
                 length=distances[-1]
                 t=start+offset*DAY
@@ -179,8 +195,12 @@ def query_window(day, start, west, south, east, north):
                 first=max(0,bisect_right(distances,lo)-1)
                 last=min(len(path),bisect_left(distances,hi)+2)
                 first=min(first,last-2)
-                display.append(dict(id=trip,number=number,day=date.fromordinal(day-offset).isoformat(),
-                    start=dep,end=arr,kind=kind,length=length,path=path[max(0,bisect_left(distances,distances[first]-90000)-1):last],next=names[stops[seq+1][0]],destination=names[stops[-1][0]]))
+                flags = flags_for_range(spans, lo, hi) if spans else 0
+                d_item = dict(id=trip,number=number,day=date.fromordinal(day-offset).isoformat(),
+                    start=dep,end=arr,kind=kind,length=length,path=path[max(0,bisect_left(distances,distances[first]-90000)-1):last],next=names[stops[seq+1][0]],destination=names[stops[-1][0]])
+                if flags & FLAG_DIRECTED: d_item['directedTrack'] = True
+                if flags & FLAG_OSM_ROUTED: d_item['osmRouted'] = True
+                display.append(d_item)
     # Timetabled station calls also exist for trips without a usable motion profile.
     modeled = {(r['id'],r['day']) for r in result}
     calls = []
@@ -208,8 +228,19 @@ def query_window(day, start, west, south, east, north):
 @lru_cache(maxsize=64)
 def trip_display(trip):
     with closing(sqlite3.connect(INDEX.as_uri()+'?mode=ro',uri=True)) as db:
-        return [dict(seq=i,start=a,end=b,kind=k,path=unpack(p)) for i,a,b,k,p in db.execute(
-            'SELECT seq,start,end,kind,path FROM display_legs WHERE trip=? ORDER BY seq',(trip,))]
+        legs = []
+        for i,a,b,k,p in db.execute(
+            'SELECT seq,start,end,kind,path FROM display_legs WHERE trip=? ORDER BY seq',(trip,)):
+            routed = load_display_route(trip, i)
+            if routed:
+                path, _, directed, osm_routed = routed
+                item = dict(seq=i,start=a,end=b,kind=k,path=path)
+                if directed: item['directedTrack'] = True
+                if osm_routed: item['osmRouted'] = True
+                legs.append(item)
+            else:
+                legs.append(dict(seq=i,start=a,end=b,kind=k,path=unpack(p)))
+        return legs
 
 
 def region_window(params):

@@ -263,7 +263,8 @@ function trainMotionView(trip, host, runPicker) {
     let baseCoord=sample.coord || (s=>toMapCoordinates(model.path.pointExtended(s)));
     const prevStop=sample.leg ? calls.findLast(c=>c.depart!==null && c.depart<=sec) : null;
     if (prevStop) baseCoord=platformExit(baseCoord,sample.leg.sample(0).at,prevStop.mapPosition || (hasPosition(prevStop) && toMapCoordinates([prevStop.lon,prevStop.lat])),at);
-    const coord=leftTrackCurve(baseCoord,trip);
+    const trackMeta=sample.display || model?.path?.flagsAt?.(at) || trip;
+    const coord=leftTrackCurve(baseCoord,trackMeta);
     const seconds=Math.floor((t-run.serviceMidnight)/1000);
     const speedKmh=Math.round(sample.speed);
     const activeNumber=activeTrainNumber(trip, calls, seconds);

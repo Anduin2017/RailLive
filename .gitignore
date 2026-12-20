@@ -6,6 +6,7 @@
 /dist/
 /build/
 /inputs/cache/
+/inputs/osm-routes-cache/
 __pycache__/
 *.py[cod]
 .venv/

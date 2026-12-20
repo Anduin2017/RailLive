@@ -33,13 +33,14 @@ async def check(ev,wait):
       let expected;
       if(ref) {
         const pose=displayMotion(ref,t+(clock-liveTimeline.midnight(ref.day))/1000);
-        expected=pose.coord(pose.at);
+        expected=leftTrackCurve(pose.coord,ref)(pose.at);
       } else {
         ref=data.runs.find(r=>r.number===number);
         const sec=t+(clock-liveTimeline.midnight(ref.day))/1000;
         const at=peerDistance(ref.curve,sec),dep=ref.departures.findLast(r=>r[0]<=sec);
-        const project=s=>indexedTrackPoint(ref.path,s).coord;
-        expected=dep?platformExit(project,dep[1],dep[2]||(dep[3]&&toMapCoordinates(dep[3])),at)(at):project(at);
+        const project=s=>extendedTrackPoint(ref.path,s);
+        const base=dep?platformExit(project,dep[1],dep[2]||(dep[3]&&toMapCoordinates(dep[3])),at):project;
+        expected=leftTrackCurve(base,ref)(at);
       }
       window.refId=ref.id;window.refDay=ref.day;window.refPos=expected;
       map.jumpTo({center:expected,zoom:10});

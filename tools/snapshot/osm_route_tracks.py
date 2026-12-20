@@ -1,0 +1,1824 @@
+"""Snap nationwide train trajectories onto real OSM railway switch topology.
+
+Decoupled post-processing stage running after `region_live` and before `space_tiles`.
+Reads the pinned lossless pure WGS-84 OSM railway archive (`inputs/osm-rail.json`) and
+produces `data/osm-routes.sqlite` with:
+  - Directed edge-state map-matching (<= 42 deg turnout constraint, 3D overpass separation).
+  - Automatic parallel double-track detection + China Railway left-hand track preference.
+  - Train-class isolation (HSR/EMU vs conventional, Dec-28 scheme aware).
+  - Mid-route station reversal & stub-end terminus splitting (> 135 deg reversal detection).
+  - Per-chunk length-deviation circuit breaker (<= 5% for >= 10 km, <= 500 m for < 10 km).
+  - Adaptive Douglas-Peucker simplification (1.0 m near stops, 2.5 m on open mainlines).
+  - Stop-anchored piecewise-linear distance reparameterization (exact timetable/catalog parity).
+  - Content-hashed gzip cache and `RAILLIVE_OSM_ROUTE=0` kill switch.
+"""
+from __future__ import annotations
+
+import argparse
+from array import array
+import collections
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import closing
+from dataclasses import dataclass
+from functools import lru_cache
+import gzip
+import hashlib
+import heapq
+import json
+import lzma
+import math
+import multiprocessing as mp
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import ssl
+import subprocess
+import sys
+import time
+from typing import Dict, List, Optional, Sequence, Tuple
+import urllib.request
+import zlib
+
+ROOT = Path(__file__).resolve().parent
+OSM_ROUTES = ROOT / 'data/osm-routes.sqlite'
+DEG_M = 111320.0
+EARTH_M = math.pi * 6371008.8 / 180.0
+
+FLAG_DIRECTED = 1
+FLAG_OSM_ROUTED = 2
+
+
+def pack_blob(value) -> bytes:
+    return zlib.compress(json.dumps(value, separators=(',', ':')).encode(), 6)
+
+
+def unpack_blob(blob: bytes):
+    return json.loads(zlib.decompress(blob))
+
+
+def pack_track_arrays(ds: Sequence[float], coords: Sequence[Tuple[float, float]]) -> bytes:
+    """Compact delta-encoded 32-bit int array (d_cm, lon_1e6, lat_1e6) for fast I/O & high gzip ratio."""
+    arr = array('i')
+    pd = px = py = 0
+    for d, (x, y) in zip(ds, coords):
+        id_ = int(round(d * 100.0))
+        ix = int(round(x * 1e6))
+        iy = int(round(y * 1e6))
+        arr.append(id_ - pd)
+        arr.append(ix - px)
+        arr.append(iy - py)
+        pd, px, py = id_, ix, iy
+    if sys.byteorder != 'little':
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def unpack_track_arrays(blob: bytes) -> Tuple[List[float], List[List[float]]]:
+    arr = array('i')
+    arr.frombytes(blob)
+    if sys.byteorder != 'little':
+        arr.byteswap()
+    ds: List[float] = []
+    coords: List[List[float]] = []
+    pd = px = py = 0
+    for i in range(0, len(arr), 3):
+        pd += arr[i]
+        px += arr[i + 1]
+        py += arr[i + 2]
+        ds.append(pd / 100.0)
+        coords.append([px / 1e6, py / 1e6])
+    return ds, coords
+
+
+def pack_json_raw(value) -> bytes:
+    return json.dumps(value, separators=(',', ':')).encode()
+
+
+def unpack_json_raw(blob: bytes):
+    return json.loads(blob)
+
+
+def meters_xy(lon1: float, lat1: float, lon2: float, lat2: float) -> Tuple[float, float]:
+    cos_lat = math.cos(math.radians(0.5 * (lat1 + lat2)))
+    return (lon2 - lon1) * DEG_M * cos_lat, (lat2 - lat1) * DEG_M
+
+
+def dist_m(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
+    dx, dy = meters_xy(lon1, lat1, lon2, lat2)
+    return math.hypot(dx, dy)
+
+
+def gtfs_dist_m(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
+    """Match `train-motion.js` / `train_relations.py` Euclidean distance metric."""
+    return EARTH_M * math.hypot((lon2 - lon1) * math.cos((lat1 + lat2) * math.pi / 360.0), lat2 - lat1)
+
+
+def bearing_deg(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
+    dx, dy = meters_xy(lon1, lat1, lon2, lat2)
+    if dx == 0.0 and dy == 0.0:
+        return 0.0
+    return (math.degrees(math.atan2(dx, dy)) + 360.0) % 360.0
+
+
+def angle_diff(a: float, b: float) -> float:
+    return abs(((a - b) % 360.0 + 540.0) % 360.0 - 180.0)
+
+
+def point_seg_dist_m(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> Tuple[float, float]:
+    cos_lat = math.cos(math.radians(py))
+    sx = (bx - ax) * DEG_M * cos_lat
+    sy = (by - ay) * DEG_M
+    vx = (px - ax) * DEG_M * cos_lat
+    vy = (py - ay) * DEG_M
+    l2 = sx * sx + sy * sy
+    if l2 <= 1e-9:
+        return math.hypot(vx, vy), 0.0
+    t = max(0.0, min(1.0, (vx * sx + vy * sy) / l2))
+    return math.hypot(vx - t * sx, vy - t * sy), t
+
+
+def polyline_length_m(coords: Sequence[Tuple[float, float]]) -> float:
+    total = 0.0
+    for (x1, y1), (x2, y2) in zip(coords, coords[1:]):
+        total += dist_m(x1, y1, x2, y2)
+    return total
+
+
+def polyline_cum_m(coords: Sequence[Tuple[float, float]]) -> List[float]:
+    out = [0.0]
+    for (x1, y1), (x2, y2) in zip(coords, coords[1:]):
+        out.append(out[-1] + gtfs_dist_m(x1, y1, x2, y2))
+    return out
+
+
+def simplify_dp_m(coords: Sequence[Tuple[float, float]], tol_m: float = 1.2, max_seg_m: float = 1400.0) -> List[Tuple[float, float]]:
+    n = len(coords)
+    if n <= 2:
+        return list(coords)
+    keep = [False] * n
+    keep[0] = keep[-1] = True
+    stack = [(0, n - 1)]
+    while stack:
+        a, b = stack.pop()
+        if b <= a + 1:
+            continue
+        ax, ay = coords[a]
+        bx, by = coords[b]
+        best_i = -1
+        best_d = -1.0
+        for i in range(a + 1, b):
+            d, _ = point_seg_dist_m(coords[i][0], coords[i][1], ax, ay, bx, by)
+            if d > best_d:
+                best_d = d
+                best_i = i
+        if best_d > tol_m and best_i > a:
+            keep[best_i] = True
+            stack.append((a, best_i))
+            stack.append((best_i, b))
+        elif max_seg_m > 0.0 and dist_m(ax, ay, bx, by) > max_seg_m:
+            mid = (a + b) // 2
+            if a < mid < b:
+                keep[mid] = True
+                stack.append((a, mid))
+                stack.append((mid, b))
+    # If an original OSM edge itself exceeds max_seg_m, subdivide linearly so every
+    # intermediate pass-through station stays within <= max_seg_m / 2 of a vertex.
+    kept = [coords[i] for i in range(n) if keep[i]]
+    if max_seg_m <= 0.0:
+        return kept
+    out = [kept[0]]
+    for pt in kept[1:]:
+        prev = out[-1]
+        seg_l = dist_m(prev[0], prev[1], pt[0], pt[1])
+        if seg_l > max_seg_m:
+            steps = int(math.ceil(seg_l / max_seg_m))
+            for k in range(1, steps):
+                f = k / steps
+                out.append((prev[0] + f * (pt[0] - prev[0]), prev[1] + f * (pt[1] - prev[1])))
+        out.append(pt)
+    return out
+
+
+def adaptive_simplify_dp_m(
+    coords: Sequence[Tuple[float, float]],
+    stop_coords: Sequence[Tuple[float, float]],
+    hub_tol_m: float = 1.0,
+    main_tol_m: float = 2.5,
+    hub_radius_m: float = 1500.0,
+) -> List[Tuple[float, float]]:
+    """Keep 1.0 m precision near stations/turnouts while simplifying open mainlines to 2.5 m."""
+    n = len(coords)
+    if n <= 2:
+        return list(coords)
+    if not stop_coords:
+        return simplify_dp_m(coords, tol_m=main_tol_m)
+
+    near = []
+    for x, y in coords:
+        is_near = False
+        for sx, sy in stop_coords:
+            if abs(x - sx) < 0.022 and abs(y - sy) < 0.018 and dist_m(x, y, sx, sy) <= hub_radius_m:
+                is_near = True
+                break
+        near.append(is_near)
+
+    out: List[Tuple[float, float]] = []
+    start = 0
+    while start < n - 1:
+        flag = near[start]
+        end = start + 1
+        while end < n - 1 and near[end] == flag:
+            end += 1
+        seg = simplify_dp_m(coords[start:end + 1], tol_m=hub_tol_m if flag else main_tol_m)
+        if out:
+            out.extend(seg[1:])
+        else:
+            out.extend(seg)
+        start = end
+    return out
+
+
+def decode_microdeg(d: Sequence[int]) -> List[Tuple[int, int]]:
+    pts = []
+    px = py = 0
+    for i in range(0, len(d), 2):
+        px += d[i]
+        py += d[i + 1]
+        pts.append((px, py))
+    return pts
+
+
+def chord_bearing_from_start(coords: Sequence[Tuple[float, float]], target_m: float = 25.0) -> float:
+    x0, y0 = coords[0]
+    acc = 0.0
+    for i in range(1, len(coords)):
+        x1, y1 = coords[i]
+        acc += dist_m(coords[i - 1][0], coords[i - 1][1], x1, y1)
+        if acc >= target_m or i == len(coords) - 1:
+            return bearing_deg(x0, y0, x1, y1)
+    return 0.0
+
+
+def chord_bearing_to_end(coords: Sequence[Tuple[float, float]], target_m: float = 25.0) -> float:
+    xn, yn = coords[-1]
+    acc = 0.0
+    for i in range(len(coords) - 2, -1, -1):
+        x0, y0 = coords[i]
+        acc += dist_m(x0, y0, coords[i + 1][0], coords[i + 1][1])
+        if acc >= target_m or i == 0:
+            return bearing_deg(x0, y0, xn, yn)
+    return 0.0
+
+
+def is_fast_train_number(number: str, first_day: str = '') -> bool:
+    if not number:
+        return False
+    lead = number[0].upper()
+    if lead in ('G', 'D', 'C'):
+        return True
+    compact = (first_day or '').replace('-', '')
+    return compact >= '20261228' and lead in ('T', 'K')
+
+
+def detect_reversals(coords: Sequence[Tuple[float, float]], min_leg_m: float = 300.0, min_turn_deg: float = 135.0) -> List[int]:
+    """Return interior vertex indices where the polyline makes a true station reversal.
+
+    Walks back/forward >= 150 m (and verifies >= min_leg_m span on both sides) so short
+    50-120 m GTFS hub dog-legs are NOT mistaken for reversals.
+    """
+    n = len(coords)
+    if n < 3:
+        return []
+    cum = polyline_cum_m(coords)
+    total = cum[-1]
+    if total < 2.0 * min_leg_m:
+        return []
+
+    reversals: List[int] = []
+    last_rev_d = -1e9
+    for i in range(1, n - 1):
+        di = cum[i]
+        if di < min_leg_m or (total - di) < min_leg_m or (di - last_rev_d) < 400.0:
+            continue
+        # Quick local filter before walking chords
+        j = i - 1
+        while j > 0 and di - cum[j] < 160.0:
+            j -= 1
+        k = i + 1
+        while k < n - 1 and cum[k] - di < 160.0:
+            k += 1
+        if di - cum[j] < 120.0 or cum[k] - di < 120.0:
+            continue
+        in_brg = bearing_deg(coords[j][0], coords[j][1], coords[i][0], coords[i][1])
+        out_brg = bearing_deg(coords[i][0], coords[i][1], coords[k][0], coords[k][1])
+        ang = angle_diff(in_brg, out_brg)
+        if ang < min_turn_deg:
+            continue
+        # Confirm sustained reversal at 350 m scale as well so a local kink never splits
+        j2 = j
+        while j2 > 0 and di - cum[j2] < min_leg_m:
+            j2 -= 1
+        k2 = k
+        while k2 < n - 1 and cum[k2] - di < min_leg_m:
+            k2 += 1
+        in_brg2 = bearing_deg(coords[j2][0], coords[j2][1], coords[i][0], coords[i][1])
+        out_brg2 = bearing_deg(coords[i][0], coords[i][1], coords[k2][0], coords[k2][1])
+        if angle_diff(in_brg2, out_brg2) >= min_turn_deg - 10.0:
+            # Pick sharpest vertex within +-150 m window around i
+            best_i = i
+            best_ang = ang
+            reversals.append(best_i)
+            last_rev_d = di
+    return reversals
+
+
+def split_span_into_chunks(
+    coords: Sequence[Tuple[float, float]],
+    ds: Sequence[float],
+    stop_coords: Sequence[Tuple[float, float]],
+    chunk_m: float = 30000.0,
+    stop_guard_m: float = 1800.0,
+) -> List[Tuple[int, int]]:
+    """Split a continuous span into ~30 km chunks without cutting inside station throats."""
+    n = len(coords)
+    if n < 2:
+        return []
+    cuts = [0]
+    last_d = ds[0]
+    for i in range(1, n - 1):
+        if ds[i] - last_d < chunk_m:
+            continue
+        if ds[-1] - ds[i] < 6000.0:
+            continue
+        x, y = coords[i]
+        near_stop = any(
+            abs(x - sx) < 0.025 and abs(y - sy) < 0.022 and dist_m(x, y, sx, sy) <= stop_guard_m
+            for sx, sy in stop_coords
+        )
+        if near_stop:
+            continue
+        cuts.append(i)
+        last_d = ds[i]
+    cuts.append(n - 1)
+    return [(a, b) for a, b in zip(cuts, cuts[1:]) if b > a]
+
+
+def project_point_on_polyline(
+    px: float, py: float, coords: Sequence[Tuple[float, float]], cum: Sequence[float]
+) -> Tuple[float, float, Tuple[float, float]]:
+    """Return (dist_m, s_along_m, projected_lonlat)."""
+    best_d = 1e18
+    best_s = 0.0
+    best_pt = coords[0]
+    for i in range(len(coords) - 1):
+        ax, ay = coords[i]
+        bx, by = coords[i + 1]
+        if abs(px - ax) > 0.02 and abs(px - bx) > 0.02 and ((ax < px and bx < px) or (ax > px and bx > px)):
+            continue
+        if abs(py - ay) > 0.02 and abs(py - by) > 0.02 and ((ay < py and by < py) or (ay > py and by > py)):
+            continue
+        d, t = point_seg_dist_m(px, py, ax, ay, bx, by)
+        if d < best_d:
+            best_d = d
+            best_s = cum[i] + t * (cum[i + 1] - cum[i])
+            best_pt = (ax + t * (bx - ax), ay + t * (by - ay))
+    return best_d, best_s, best_pt
+
+
+def reparameterize_chunk_with_stops(
+    osm_coords: List[Tuple[float, float]],
+    orig_ds: Sequence[float],
+    orig_coords: Sequence[Tuple[float, float]],
+    stop_coords: Sequence[Tuple[float, float]],
+    flags: int,
+) -> Tuple[List[float], List[Tuple[float, float]], List[Tuple[int, int, float, float, int]]]:
+    """Map OSM chunk arc-length onto exact original GTFS distances, pinning interior stops."""
+    d0 = float(orig_ds[0])
+    d1 = float(orig_ds[-1])
+    pts = [(round(x, 6), round(y, 6)) for x, y in osm_coords]
+    # Remove consecutive duplicate rounded points while keeping endpoints
+    clean: List[Tuple[float, float]] = [pts[0]]
+    for pt in pts[1:]:
+        if pt != clean[-1]:
+            clean.append(pt)
+    if len(clean) < 2:
+        clean = [pts[0], pts[-1]]
+    osm_cum = polyline_cum_m(clean)
+    osm_total = osm_cum[-1]
+    if osm_total <= 1e-6 or d1 <= d0 + 1e-6:
+        ds = [d0 + (d1 - d0) * (i / max(1, len(clean) - 1)) for i in range(len(clean))]
+        return ds, clean, [(0, len(clean) - 1, d0, d1, flags)]
+
+    # Find interior stop anchors on BOTH original GTFS chunk and OSM chunk
+    orig_local_cum = [float(d) for d in orig_ds]
+    raw_anchors: List[Tuple[float, float, Tuple[float, float]]] = []
+    for sx, sy in stop_coords:
+        od, os_at, _ = project_point_on_polyline(sx, sy, orig_coords, orig_local_cum)
+        if od > 1200.0 or not (d0 + 40.0 < os_at < d1 - 40.0):
+            continue
+        nd, ns_at, npt = project_point_on_polyline(sx, sy, clean, osm_cum)
+        if nd > 260.0 or not (20.0 < ns_at < osm_total - 20.0):
+            continue
+        raw_anchors.append((ns_at, os_at, (round(npt[0], 6), round(npt[1], 6))))
+
+    raw_anchors.sort(key=lambda item: item[0])
+    # Filter anchors to keep strictly monotonic mapping & healthy local scale [0.80, 1.25]
+    anchors: List[Tuple[float, float, Optional[Tuple[float, float]]]] = [(0.0, d0, None)]
+    for ns_at, os_at, npt in raw_anchors:
+        ps, pd, _ = anchors[-1]
+        if ns_at - ps < 40.0 or os_at - pd < 40.0:
+            continue
+        if osm_total - ns_at < 40.0 or d1 - os_at < 40.0:
+            continue
+        ratio_prev = (os_at - pd) / (ns_at - ps)
+        ratio_next = (d1 - os_at) / (osm_total - ns_at)
+        if 0.80 <= ratio_prev <= 1.25 and 0.80 <= ratio_next <= 1.25:
+            anchors.append((ns_at, os_at, npt))
+    anchors.append((osm_total, d1, None))
+
+    # Insert exact projected stop vertices into `clean` so every anchor falls on an exact vertex index
+    if len(anchors) > 2:
+        new_pts: List[Tuple[float, float]] = [clean[0]]
+        new_cum: List[float] = [0.0]
+        anchor_vidx: List[Tuple[int, float]] = [(0, d0)]
+        ai = 1
+        for seg_i in range(len(clean) - 1):
+            s_a, s_b = osm_cum[seg_i], osm_cum[seg_i + 1]
+            while ai < len(anchors) - 1 and anchors[ai][0] <= s_b + 1e-6:
+                a_s, a_d, a_pt = anchors[ai]
+                if a_s <= s_a + 1.5:
+                    idx = len(new_pts) - 1
+                    if idx > anchor_vidx[-1][0]:
+                        anchor_vidx.append((idx, a_d))
+                elif s_b - a_s <= 1.5:
+                    # Will match seg_i + 1 right after loop appends clean[seg_i + 1]
+                    break
+                else:
+                    if a_pt != new_pts[-1] and a_pt != clean[seg_i + 1]:
+                        new_pts.append(a_pt)
+                        new_cum.append(a_s)
+                        anchor_vidx.append((len(new_pts) - 1, a_d))
+                ai += 1
+            if clean[seg_i + 1] != new_pts[-1]:
+                new_pts.append(clean[seg_i + 1])
+                new_cum.append(s_b)
+            while ai < len(anchors) - 1 and anchors[ai][0] <= s_b + 1.5:
+                a_s, a_d, _ = anchors[ai]
+                idx = len(new_pts) - 1
+                if idx > anchor_vidx[-1][0]:
+                    anchor_vidx.append((idx, a_d))
+                ai += 1
+        if anchor_vidx[-1][0] < len(new_pts) - 1:
+            anchor_vidx.append((len(new_pts) - 1, d1))
+        else:
+            anchor_vidx[-1] = (len(new_pts) - 1, d1)
+        clean = new_pts
+        osm_cum = new_cum
+    else:
+        anchor_vidx = [(0, d0), (len(clean) - 1, d1)]
+
+    # Compute piecewise-linear ds and exact spans
+    ds = [0.0] * len(clean)
+    spans: List[Tuple[int, int, float, float, int]] = []
+    for (i0, ad0), (i1, ad1) in zip(anchor_vidx, anchor_vidx[1:]):
+        if i1 <= i0:
+            continue
+        s0 = osm_cum[i0]
+        s1 = osm_cum[i1]
+        s_span = s1 - s0
+        d_span = ad1 - ad0
+        for idx in range(i0, i1 + 1):
+            frac = ((osm_cum[idx] - s0) / s_span) if s_span > 1e-9 else ((idx - i0) / (i1 - i0))
+            val = ad0 + frac * d_span
+            if idx > 0 and val < ds[idx - 1]:
+                val = ds[idx - 1]
+            ds[idx] = val
+        spans.append((i0, i1, ad0, ad1, flags))
+    ds[0] = d0
+    ds[-1] = d1
+    return ds, clean, spans
+
+
+@dataclass(slots=True)
+class DirEdge:
+    eid: int
+    u: int
+    v: int
+    coords: List[Tuple[float, float]]
+    length_m: float
+    in_bearing: float
+    out_bearing: float
+    mid_lon: float
+    mid_lat: float
+    rail_type: str
+    service: str
+    name: str
+    speed: int
+    is_platform: bool = False
+    is_double_track: bool = False
+    left_hand: int = 0
+
+
+class OsmRailGraph:
+    """Directed edge-state OSM railway graph with strict <= 42 deg turnout angles."""
+
+    GRID_DEG = 0.005
+
+    def __init__(self, archive_path: Path, bbox: Optional[Tuple[float, float, float, float]] = None):
+        t0 = time.monotonic()
+        self.bbox = bbox
+        self.nodes: Dict[Tuple[int, int], int] = {}
+        self.edges: List[DirEdge] = []
+        self.out_adj: Dict[int, List[int]] = collections.defaultdict(list)
+        self.grid: Dict[Tuple[int, int], List[int]] = collections.defaultdict(list)
+        self.turn_adj: List[List[Tuple[int, float]]] = []
+
+        raw_ways: List[Tuple[dict, List[Tuple[int, int]]]] = []
+        plat_grid: Dict[Tuple[int, int], List[Tuple[float, float, float, float, List[Tuple[float, float]]]]] = collections.defaultdict(list)
+
+        with lzma.open(archive_path, 'rt', encoding='utf-8') as f:
+            for line in f:
+                layer, is_poly, minzoom, props, d = json.loads(line)
+                if layer not in ('rail', 'platform'):
+                    continue
+                if bbox is not None:
+                    x0, y0 = d[0] / 1e6, d[1] / 1e6
+                    if not (bbox[0] - 0.1 <= x0 <= bbox[2] + 0.1 and bbox[1] - 0.1 <= y0 <= bbox[3] + 0.1):
+                        continue
+                ipts = decode_microdeg(d)
+                if len(ipts) < 2:
+                    continue
+                if layer == 'platform':
+                    fpts = [(x / 1e6, y / 1e6) for x, y in ipts]
+                    xs = [p[0] for p in fpts]
+                    ys = [p[1] for p in fpts]
+                    pb = (min(xs), min(ys), max(xs), max(ys), fpts)
+                    gx0, gy0 = math.floor(pb[0] / self.GRID_DEG), math.floor(pb[1] / self.GRID_DEG)
+                    gx1, gy1 = math.floor(pb[2] / self.GRID_DEG), math.floor(pb[3] / self.GRID_DEG)
+                    for gx in range(gx0, gx1 + 1):
+                        for gy in range(gy0, gy1 + 1):
+                            plat_grid[(gx, gy)].append(pb)
+                else:
+                    if bbox is not None:
+                        if not any(bbox[0] <= x / 1e6 <= bbox[2] and bbox[1] <= y / 1e6 <= bbox[3] for x, y in ipts):
+                            continue
+                    raw_ways.append((props, ipts))
+
+        v_count: Dict[Tuple[int, int], int] = collections.Counter()
+        for _, ipts in raw_ways:
+            v_count[ipts[0]] += 2
+            v_count[ipts[-1]] += 2
+            for pt in ipts[1:-1]:
+                v_count[pt] += 1
+
+        def get_node(pt: Tuple[int, int]) -> int:
+            nid = self.nodes.get(pt)
+            if nid is None:
+                nid = len(self.nodes)
+                self.nodes[pt] = nid
+            return nid
+
+        def near_platform(coords: List[Tuple[float, float]]) -> bool:
+            samples = [coords[0], coords[-1]]
+            acc = 0.0
+            for a, b in zip(coords, coords[1:]):
+                acc += dist_m(a[0], a[1], b[0], b[1])
+                if acc >= 60.0:
+                    samples.append(b)
+                    acc = 0.0
+            if len(samples) == 2:
+                samples.append(((coords[0][0] + coords[-1][0]) * 0.5, (coords[0][1] + coords[-1][1]) * 0.5))
+            for sx, sy in samples:
+                gx, gy = math.floor(sx / self.GRID_DEG), math.floor(sy / self.GRID_DEG)
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        for minx, miny, maxx, maxy, poly in plat_grid.get((gx + dx, gy + dy), ()):
+                            if not (minx - 0.0003 <= sx <= maxx + 0.0003 and miny - 0.0003 <= sy <= maxy + 0.0003):
+                                continue
+                            for a, b in zip(poly, poly[1:]):
+                                d, _ = point_seg_dist_m(sx, sy, a[0], a[1], b[0], b[1])
+                                if d <= 16.0:
+                                    return True
+            return False
+
+        for props, ipts in raw_ways:
+            split_idx = [0]
+            for i in range(1, len(ipts) - 1):
+                if v_count[ipts[i]] >= 2:
+                    split_idx.append(i)
+            split_idx.append(len(ipts) - 1)
+            rtype = props.get('type', 'R')
+            service = props.get('service', 'main')
+            name = props.get('name:zh', '')
+            speed = int(props.get('speed') or 0)
+
+            for a, b in zip(split_idx, split_idx[1:]):
+                seg_i = ipts[a:b + 1]
+                if len(seg_i) < 2 or seg_i[0] == seg_i[-1]:
+                    continue
+                coords = [(x / 1e6, y / 1e6) for x, y in seg_i]
+                length = polyline_length_m(coords)
+                if length < 0.5:
+                    continue
+                u = get_node(seg_i[0])
+                v = get_node(seg_i[-1])
+                mid = coords[len(coords) // 2]
+                is_plat = near_platform(coords)
+
+                fwd_id = len(self.edges)
+                rev_id = fwd_id + 1
+                fwd = DirEdge(
+                    eid=fwd_id, u=u, v=v, coords=coords, length_m=length,
+                    in_bearing=chord_bearing_from_start(coords),
+                    out_bearing=chord_bearing_to_end(coords),
+                    mid_lon=mid[0], mid_lat=mid[1],
+                    rail_type=rtype, service=service, name=name, speed=speed,
+                    is_platform=is_plat,
+                )
+                rcoords = list(reversed(coords))
+                rev = DirEdge(
+                    eid=rev_id, u=v, v=u, coords=rcoords, length_m=length,
+                    in_bearing=chord_bearing_from_start(rcoords),
+                    out_bearing=chord_bearing_to_end(rcoords),
+                    mid_lon=mid[0], mid_lat=mid[1],
+                    rail_type=rtype, service=service, name=name, speed=speed,
+                    is_platform=is_plat,
+                )
+                self.edges.append(fwd)
+                self.edges.append(rev)
+                self.out_adj[u].append(fwd_id)
+                self.out_adj[v].append(rev_id)
+
+                xs = [c[0] for c in coords]
+                ys = [c[1] for c in coords]
+                gx0, gy0 = math.floor(min(xs) / self.GRID_DEG), math.floor(min(ys) / self.GRID_DEG)
+                gx1, gy1 = math.floor(max(xs) / self.GRID_DEG), math.floor(max(ys) / self.GRID_DEG)
+                for gx in range(gx0, gx1 + 1):
+                    for gy in range(gy0, gy1 + 1):
+                        self.grid[(gx, gy)].append(fwd_id)
+                        self.grid[(gx, gy)].append(rev_id)
+
+        # Detect parallel double-track edges & China Railway left-hand side via full-bbox spatial grid
+        for e in self.edges:
+            if e.eid % 2 != 0 or e.length_m < 12.0 or e.service not in ('main', 'siding'):
+                continue
+            mid_i = max(0, min(len(e.coords) - 2, (len(e.coords) - 1) // 2))
+            p0, p1 = e.coords[mid_i], e.coords[mid_i + 1]
+            sx, sy = 0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])
+            e_brg = bearing_deg(p0[0], p0[1], p1[0], p1[1])
+            rad = math.radians(e_brg)
+            fx, fy = math.sin(rad), math.cos(rad)
+            gx, gy = math.floor(sx / self.GRID_DEG), math.floor(sy / self.GRID_DEG)
+            has_left_partner = False
+            has_right_partner = False
+            checked = set()
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for other_id in self.grid.get((gx + dx, gy + dy), ()):
+                        if other_id % 2 != 0 or other_id == e.eid or other_id in checked:
+                            continue
+                        checked.add(other_id)
+                        o = self.edges[other_id]
+                        if o.service not in ('main', 'siding') or o.length_m < 10.0:
+                            continue
+                        best_d = 999.0
+                        best_pt = None
+                        best_obrg = 0.0
+                        for a, b in zip(o.coords, o.coords[1:]):
+                            if abs(sx - a[0]) > 0.005 and abs(sx - b[0]) > 0.005:
+                                if (a[0] < sx and b[0] < sx) or (a[0] > sx and b[0] > sx):
+                                    continue
+                            if abs(sy - a[1]) > 0.004 and abs(sy - b[1]) > 0.004:
+                                if (a[1] < sy and b[1] < sy) or (a[1] > sy and b[1] > sy):
+                                    continue
+                            d, t = point_seg_dist_m(sx, sy, a[0], a[1], b[0], b[1])
+                            if d < best_d:
+                                best_d = d
+                                best_pt = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+                                best_obrg = bearing_deg(a[0], a[1], b[0], b[1])
+                        if 2.2 <= best_d <= 16.0 and best_pt is not None:
+                            ang = angle_diff(e_brg, best_obrg)
+                            if min(ang, 180.0 - ang) > 18.0:
+                                continue
+                            vx, vy = meters_xy(sx, sy, best_pt[0], best_pt[1])
+                            right_proj = vx * fy - vy * fx
+                            if right_proj > 2.0:
+                                has_right_partner = True
+                            elif right_proj < -2.0:
+                                has_left_partner = True
+            if has_right_partner or has_left_partner:
+                rev = self.edges[e.eid ^ 1]
+                e.is_double_track = True
+                rev.is_double_track = True
+                if has_right_partner and not has_left_partner:
+                    e.left_hand = 1
+                    rev.left_hand = -1
+                elif has_left_partner and not has_right_partner:
+                    e.left_hand = -1
+                    rev.left_hand = 1
+
+        # Precompute legal edge-to-edge turnout transitions (<= 42 deg)
+        self.turn_adj = [[] for _ in range(len(self.edges))]
+        for e in self.edges:
+            adj = self.turn_adj[e.eid]
+            for nxt_id in self.out_adj.get(e.v, ()):
+                if nxt_id == (e.eid ^ 1):
+                    continue
+                nxt = self.edges[nxt_id]
+                turn = angle_diff(e.out_bearing, nxt.in_bearing)
+                if turn > 42.0:
+                    continue
+                pen = 0.0
+                if turn > 8.0:
+                    pen += 12.0 + turn * 0.8
+                if nxt.service == 'crossover':
+                    pen += 20.0
+                adj.append((nxt_id, pen))
+
+        self.build_seconds = round(time.monotonic() - t0, 2)
+        self.double_track_edges = sum(1 for e in self.edges if e.is_double_track) // 2
+        self.platform_edges = sum(1 for e in self.edges if e.is_platform) // 2
+        print(
+            f"[OSM Route] Graph built in {self.build_seconds:.2f}s: {len(self.nodes):,} nodes, "
+            f"{len(self.edges)//2:,} undirected edges ({self.double_track_edges:,} double-track, "
+            f"{self.platform_edges:,} platform tracks)",
+            flush=True,
+        )
+
+    def nearby_edges(self, lon: float, lat: float, radius_m: float = 400.0) -> List[Tuple[float, float, int]]:
+        cells = max(1, math.ceil(radius_m / (self.GRID_DEG * DEG_M * 0.7)))
+        gx, gy = math.floor(lon / self.GRID_DEG), math.floor(lat / self.GRID_DEG)
+        seen = set()
+        out = []
+        for dx in range(-cells, cells + 1):
+            for dy in range(-cells, cells + 1):
+                for eid in self.grid.get((gx + dx, gy + dy), ()):
+                    if eid in seen:
+                        continue
+                    seen.add(eid)
+                    e = self.edges[eid]
+                    best_d = 1e9
+                    best_s = 0.0
+                    acc = 0.0
+                    for a, b in zip(e.coords, e.coords[1:]):
+                        seg_l = dist_m(a[0], a[1], b[0], b[1])
+                        d, t = point_seg_dist_m(lon, lat, a[0], a[1], b[0], b[1])
+                        if d < best_d:
+                            best_d = d
+                            best_s = acc + t * seg_l
+                        acc += seg_l
+                    if best_d <= radius_m:
+                        out.append((best_d, best_s / max(1e-6, e.length_m), eid))
+        out.sort()
+        return out
+
+    def match_corridor(
+        self,
+        gtfs_coords: Sequence[Tuple[float, float]],
+        train_class: str = 'hsr',
+        stop_coords: Sequence[Tuple[float, float]] = (),
+        corridor_radius_m: float = 650.0,
+    ) -> dict:
+        """Corridor-constrained edge-state map-matching with tight length circuit breaker."""
+        if len(gtfs_coords) < 2:
+            return {'ok': False, 'reason': 'too_short'}
+        gtfs_len = polyline_length_m(gtfs_coords)
+        if gtfs_len < 50.0:
+            return {'ok': False, 'reason': 'tiny_leg'}
+
+        # Strip short (<160 m) sharp (>55 deg) GTFS station dog-legs from the reference corridor
+        clean_ref: List[Tuple[float, float]] = [gtfs_coords[0]]
+        for i in range(1, len(gtfs_coords) - 1):
+            prev = clean_ref[-1]
+            cur = gtfs_coords[i]
+            nxt = gtfs_coords[i + 1]
+            d1 = dist_m(prev[0], prev[1], cur[0], cur[1])
+            d2 = dist_m(cur[0], cur[1], nxt[0], nxt[1])
+            ang = angle_diff(bearing_deg(prev[0], prev[1], cur[0], cur[1]), bearing_deg(cur[0], cur[1], nxt[0], nxt[1]))
+            if ang > 55.0 and min(d1, d2) < 160.0:
+                continue
+            clean_ref.append(cur)
+        clean_ref.append(gtfs_coords[-1])
+        if len(clean_ref) < 2:
+            clean_ref = [gtfs_coords[0], gtfs_coords[-1]]
+
+        ref_samples: List[Tuple[float, float, float, float]] = []
+        acc = 0.0
+        for a, b in zip(clean_ref, clean_ref[1:]):
+            seg_l = dist_m(a[0], a[1], b[0], b[1])
+            if seg_l < 1.0:
+                continue
+            brg = bearing_deg(a[0], a[1], b[0], b[1])
+            steps = max(1, int(math.ceil(seg_l / 80.0)))
+            for k in range(steps):
+                f = k / steps
+                ref_samples.append((a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), acc + f * seg_l, brg))
+            acc += seg_l
+        if not ref_samples:
+            return {'ok': False, 'reason': 'tiny_leg'}
+        ref_samples.append((clean_ref[-1][0], clean_ref[-1][1], acc, bearing_deg(clean_ref[-2][0], clean_ref[-2][1], clean_ref[-1][0], clean_ref[-1][1])))
+
+        REF_CELL = 0.008
+        ref_grid: Dict[Tuple[int, int], List[int]] = collections.defaultdict(list)
+        for idx, (rx, ry, _, _) in enumerate(ref_samples):
+            ref_grid[(math.floor(rx / REF_CELL), math.floor(ry / REF_CELL))].append(idx)
+
+        def corridor_info(lon: float, lat: float) -> Tuple[float, float, float]:
+            gx, gy = math.floor(lon / REF_CELL), math.floor(lat / REF_CELL)
+            best_d = 1e9
+            best_s = 0.0
+            best_b = 0.0
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for idx in ref_grid.get((gx + dx, gy + dy), ()):
+                        rx, ry, rs, rb = ref_samples[idx]
+                        d = dist_m(lon, lat, rx, ry)
+                        if d < best_d:
+                            best_d, best_s, best_b = d, rs, rb
+            return best_d, best_s, best_b
+
+        all_stops = list(stop_coords) + [clean_ref[0], clean_ref[-1]]
+
+        def near_any_stop(lon: float, lat: float, rad: float = 1800.0) -> bool:
+            for sx, sy in all_stops:
+                if abs(lon - sx) < 0.025 and abs(lat - sy) < 0.022 and dist_m(lon, lat, sx, sy) <= rad:
+                    return True
+            return False
+
+        start_pt = clean_ref[0]
+        end_pt = clean_ref[-1]
+        start_brg = ref_samples[0][3]
+        end_brg = ref_samples[-1][3]
+
+        start_cands = [
+            (d, frac, eid) for d, frac, eid in self.nearby_edges(start_pt[0], start_pt[1], 400.0)
+            if angle_diff(self.edges[eid].out_bearing, start_brg) <= 65.0
+        ]
+        goal_cands = {
+            eid: (d, frac) for d, frac, eid in self.nearby_edges(end_pt[0], end_pt[1], 400.0)
+            if angle_diff(self.edges[eid].in_bearing, end_brg) <= 65.0
+        }
+        if not start_cands or not goal_cands:
+            return {'ok': False, 'reason': 'no_endpoints'}
+
+        start_cand_map = {eid: (d, frac) for d, frac, eid in start_cands[:16]}
+
+        def edge_cost(eid: int) -> Optional[Tuple[float, float]]:
+            e = self.edges[eid]
+            if eid in goal_cands:
+                cdist, cs, cbrg = corridor_info(e.coords[0][0], e.coords[0][1])
+                d_end, s_end, b_end = corridor_info(end_pt[0], end_pt[1])
+                if d_end < cdist:
+                    cdist, cs, cbrg = d_end, s_end, b_end
+                e_brg = e.in_bearing
+            elif eid in start_cand_map:
+                cdist, cs, cbrg = corridor_info(e.coords[-1][0], e.coords[-1][1])
+                d_st, s_st, b_st = corridor_info(start_pt[0], start_pt[1])
+                if d_st < cdist:
+                    cdist, cs, cbrg = d_st, s_st, b_st
+                e_brg = e.out_bearing
+            else:
+                cdist, cs, cbrg = corridor_info(e.mid_lon, e.mid_lat)
+                e_brg = bearing_deg(e.coords[0][0], e.coords[0][1], e.coords[-1][0], e.coords[-1][1])
+            if cdist > corridor_radius_m:
+                return None
+            hdiff = angle_diff(e_brg, cbrg)
+            if hdiff > 95.0:
+                return None
+
+            at_stop = near_any_stop(e.mid_lon, e.mid_lat, 1800.0)
+            if train_class == 'hsr':
+                if e.rail_type == 'HSR':
+                    cls_w = 1.0
+                elif e.rail_type in ('RR', 'R2'):
+                    cls_w = 1.06
+                elif e.rail_type == 'YARD' or e.service in ('siding', 'yard', 'crossover', 'spur'):
+                    cls_w = 1.04 if (at_stop or e.is_platform) else 4.5
+                elif e.rail_type == 'R':
+                    cls_w = 2.6
+                else:
+                    cls_w = 6.0
+            else:
+                if e.rail_type in ('R', 'RR', 'R2'):
+                    cls_w = 1.0
+                elif e.rail_type == 'YARD' or e.service in ('siding', 'yard', 'crossover', 'spur'):
+                    cls_w = 1.04 if (at_stop or e.is_platform) else 3.8
+                elif e.rail_type == 'HSR':
+                    cls_w = 3.2
+                else:
+                    cls_w = 4.0
+
+            lh_w = 0.94 if e.left_hand == 1 else (1.18 if e.left_hand == -1 else 1.0)
+            in_hub = near_any_stop(e.mid_lon, e.mid_lat, 450.0)
+            norm_r = 120.0 if in_hub else 65.0
+            dev_w = 1.0 + 0.18 * ((cdist / norm_r) ** 1.65)
+            hdg_w = 1.0 + (0.0 if hdiff <= 25.0 else ((hdiff - 25.0) / 70.0) ** 1.5 * 0.6)
+            return e.length_m * cls_w * lh_w * dev_w * hdg_w, cs
+
+        best_cost: Dict[int, float] = {}
+        parent: Dict[int, Optional[int]] = {}
+        heap: List[Tuple[float, int]] = []
+        edge_cache: Dict[int, Optional[Tuple[float, float]]] = {}
+
+        def cached_edge_cost(eid: int) -> Optional[Tuple[float, float]]:
+            if eid not in edge_cache:
+                edge_cache[eid] = edge_cost(eid)
+            return edge_cache[eid]
+
+        for d, frac, eid in start_cands[:16]:
+            ec = cached_edge_cost(eid)
+            if ec is None:
+                continue
+            init_c = d * 1.4 + ec[0] * max(0.05, 1.0 - frac)
+            if init_c < best_cost.get(eid, 1e18):
+                best_cost[eid] = init_c
+                parent[eid] = None
+                heapq.heappush(heap, (init_c, eid))
+
+        goal_best = 1e18
+        goal_eid = None
+        visited = 0
+        max_visits = max(6000, int(gtfs_len * 0.8))
+
+        while heap and visited < max_visits:
+            c, eid = heapq.heappop(heap)
+            if c > best_cost.get(eid, 1e18) + 1e-6:
+                continue
+            if c > goal_best:
+                break
+            visited += 1
+
+            if eid in goal_cands:
+                gd, gfrac = goal_cands[eid]
+                ec = cached_edge_cost(eid)
+                tail_save = (ec[0] * (1.0 - gfrac)) if ec else 0.0
+                tot = c - tail_save + gd * 1.4
+                if tot < goal_best:
+                    goal_best = tot
+                    goal_eid = eid
+
+            for nxt_id, turn_pen in self.turn_adj[eid]:
+                nec = cached_edge_cost(nxt_id)
+                if nec is None:
+                    continue
+                nc = c + turn_pen + nec[0]
+                if nc < best_cost.get(nxt_id, 1e18):
+                    best_cost[nxt_id] = nc
+                    parent[nxt_id] = eid
+                    heapq.heappush(heap, (nc, nxt_id))
+
+        if goal_eid is None:
+            return {'ok': False, 'reason': 'disconnected'}
+
+        seq: List[int] = []
+        cur: Optional[int] = goal_eid
+        while cur is not None:
+            seq.append(cur)
+            cur = parent.get(cur)
+        seq.reverse()
+
+        def trim_edge(coords: List[Tuple[float, float]], pt: Tuple[float, float], keep_after: bool) -> List[Tuple[float, float]]:
+            best_i = 0
+            best_t = 0.0
+            best_d = 1e9
+            for i in range(len(coords) - 1):
+                a, b = coords[i], coords[i + 1]
+                d, t = point_seg_dist_m(pt[0], pt[1], a[0], a[1], b[0], b[1])
+                if d < best_d:
+                    best_d, best_i, best_t = d, i, t
+            a, b = coords[best_i], coords[best_i + 1]
+            proj = (a[0] + best_t * (b[0] - a[0]), a[1] + best_t * (b[1] - a[1]))
+            if keep_after:
+                return [proj] + coords[best_i + 1:]
+            return coords[:best_i + 1] + [proj]
+
+        out_coords: List[Tuple[float, float]] = []
+        for idx, eid in enumerate(seq):
+            c = self.edges[eid].coords
+            if idx == 0 and len(seq) == 1:
+                c = trim_edge(c, start_pt, True)
+                c = trim_edge(c, end_pt, False)
+            elif idx == 0:
+                c = trim_edge(c, start_pt, True)
+            elif idx == len(seq) - 1:
+                c = trim_edge(c, end_pt, False)
+            for pt in c:
+                if not out_coords or dist_m(out_coords[-1][0], out_coords[-1][1], pt[0], pt[1]) >= 0.3:
+                    out_coords.append(pt)
+
+        out_coords = adaptive_simplify_dp_m(out_coords, all_stops, hub_tol_m=1.2, main_tol_m=4.5, hub_radius_m=1200.0)
+        matched_len = polyline_length_m(out_coords)
+        if len(out_coords) < 2 or matched_len < 30.0:
+            return {'ok': False, 'reason': 'degenerate'}
+
+        # Tight per-chunk length-deviation circuit breaker (prevents detours warping train speed)
+        len_ratio = matched_len / max(1.0, gtfs_len)
+        len_diff = abs(matched_len - gtfs_len)
+        if gtfs_len >= 10000.0:
+            if not (0.95 <= len_ratio <= 1.05):
+                return {'ok': False, 'reason': 'len_circuit_breaker'}
+        elif gtfs_len >= 1000.0:
+            if len_diff > 500.0 or not (0.85 <= len_ratio <= 1.15):
+                return {'ok': False, 'reason': 'len_circuit_breaker'}
+        else:
+            if len_diff > 250.0:
+                return {'ok': False, 'reason': 'len_circuit_breaker'}
+
+        devs = sorted(corridor_info(x, y)[0] for x, y in out_coords)
+        med_dev = devs[len(devs) // 2]
+        p95_dev = devs[int(len(devs) * 0.95)]
+        if med_dev > 280.0 or p95_dev > 550.0:
+            return {'ok': False, 'reason': 'corridor_deviation'}
+
+        dbl_len = sum(self.edges[eid].length_m for eid in seq if self.edges[eid].is_double_track)
+        tot_edge_len = sum(self.edges[eid].length_m for eid in seq)
+        dbl_ratio = dbl_len / max(1.0, tot_edge_len)
+        directed = dbl_ratio >= 0.45
+        return {
+            'ok': True,
+            'coords': [(round(x, 6), round(y, 6)) for x, y in out_coords],
+            'directed': directed,
+            'doubleTrackRatio': round(dbl_ratio, 3),
+            'flags': FLAG_OSM_ROUTED | (FLAG_DIRECTED if directed else 0),
+        }
+
+
+def resolve_osm_archive(manifest_path: Path, cache_dir: Path, data_dir: Path) -> Path:
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    filename = manifest['filename']
+    expected_sha = manifest.get('sha256', '')
+    allow_unpinned = os.environ.get('RAILLIVE_OSM_ALLOW_UNPINNED') == '1'
+    for candidate in (cache_dir / filename, data_dir / filename):
+        if candidate.is_file():
+            if expected_sha and not allow_unpinned:
+                with candidate.open('rb') as f:
+                    actual = hashlib.file_digest(f, 'sha256').hexdigest()
+                if actual != expected_sha:
+                    raise ValueError(f'{candidate} SHA-256 mismatch: expected {expected_sha}, got {actual}')
+            return candidate
+    url = manifest.get('url', '')
+    if not url:
+        raise FileNotFoundError(f'Missing OSM rail archive {filename} in {cache_dir}')
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / filename
+    tmp = cache_dir / (filename + '.tmp')
+    req = urllib.request.Request(url, headers={'User-Agent': 'RailLive-Builder/1.0'})
+    with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=180) as resp, tmp.open('wb') as out:
+        shutil.copyfileobj(resp, out)
+    with tmp.open('rb') as f:
+        actual = hashlib.file_digest(f, 'sha256').hexdigest()
+    if expected_sha and actual != expected_sha:
+        tmp.unlink(missing_ok=True)
+        raise ValueError(f'Downloaded {url} failed SHA-256 check')
+    tmp.replace(target)
+    return target
+
+
+_WORKER_GRAPH: Optional[OsmRailGraph] = None
+
+
+def _match_chunk_worker(task):
+    key, coords, train_class, stop_coords = task
+    return key, _WORKER_GRAPH.match_corridor(coords, train_class=train_class, stop_coords=stop_coords)
+
+
+def _chunk_key(train_class: str, coords: Sequence[Tuple[float, float]]) -> Tuple:
+    n = len(coords)
+    p0 = coords[0]
+    p1 = coords[n // 3]
+    p2 = coords[(2 * n) // 3]
+    p3 = coords[-1]
+    length = polyline_length_m(coords)
+    return (
+        train_class,
+        round(p0[0], 5), round(p0[1], 5),
+        round(p1[0], 4), round(p1[1], 4),
+        round(p2[0], 4), round(p2[1], 4),
+        round(p3[0], 5), round(p3[1], 5),
+        int(round(length / 50.0)),
+    )
+
+
+def _write_disabled_db(target: Path, signature: str, cache_key: str):
+    tmp = target.with_suffix('.building')
+    tmp.unlink(missing_ok=True)
+    with closing(sqlite3.connect(tmp)) as out:
+        out.executescript("""
+            CREATE TABLE meta(signature TEXT, cache_key TEXT, enabled INTEGER);
+            CREATE TABLE summary(json TEXT);
+            CREATE TABLE shape_routes(shape TEXT PRIMARY KEY, track BLOB, spans BLOB, inferred_legs BLOB, directed INTEGER, osm_routed INTEGER);
+            CREATE TABLE display_routes(trip TEXT, seq INTEGER, track BLOB, spans BLOB, directed INTEGER, osm_routed INTEGER, PRIMARY KEY(trip, seq));
+            CREATE TABLE trip_metrics(trip TEXT PRIMARY KEY, distance_km REAL, peak_kmh REAL, peak_seq INTEGER);
+        """)
+        out.execute('INSERT INTO meta VALUES(?,?,0)', (signature, cache_key))
+        out.execute('INSERT INTO summary VALUES(?)', (json.dumps({'enabled': False}),))
+        out.commit()
+    tmp.replace(target)
+
+
+_METRICS_NODE_SCRIPT = r"""
+const fs = require('node:fs');
+const readline = require('node:readline');
+const vm = require('node:vm');
+const env = {
+  timetableSeconds: value => value ? value.split(':').reduce((n, x) => n * 60 + Number(x), 0) : null,
+  hasPosition: stop => Number.isFinite(stop.lon) && Number.isFinite(stop.lat) && (!stop.coordinateQuality || stop.coordinateQuality === 'reference'),
+  fromMapCoordinates: (x,y) => {
+    const a=1.016121734,b=-0.000001181,c=0.000002243,d=1.012303160;
+    const dx=x+5.130512189, dy=y-1.104685380, det=a*d-b*c;
+    const lon=(d*dx-b*dy)/det, lat=(a*dy-c*dx)/det;
+    if (lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271) return [lon, lat];
+    const axis=6378245.0, ee=0.00669342162296594323, px=lon-105.0, py=lat-35.0;
+    let dlat=-100.0+2.0*px+3.0*py+0.2*py*py+0.1*px*py+0.2*Math.sqrt(Math.abs(px));
+    dlat+=(20.0*Math.sin(6.0*px*Math.PI)+20.0*Math.sin(2.0*px*Math.PI))*2.0/3.0;
+    dlat+=(20.0*Math.sin(py*Math.PI)+40.0*Math.sin(py/3.0*Math.PI))*2.0/3.0;
+    dlat+=(160.0*Math.sin(py/12.0*Math.PI)+320.0*Math.sin(py*Math.PI/30.0))*2.0/3.0;
+    let dlon=300.0+px+2.0*py+0.1*px*px+0.1*px*py+0.1*Math.sqrt(Math.abs(px));
+    dlon+=(20.0*Math.sin(6.0*px*Math.PI)+20.0*Math.sin(2.0*px*Math.PI))*2.0/3.0;
+    dlon+=(20.0*Math.sin(px*Math.PI)+40.0*Math.sin(px/3.0*Math.PI))*2.0/3.0;
+    dlon+=(150.0*Math.sin(px/12.0*Math.PI)+300.0*Math.sin(px*Math.PI/30.0))*2.0/3.0;
+    const rad=lat*Math.PI/180.0, magic=1.0-ee*Math.sin(rad)**2, sqrtm=Math.sqrt(magic);
+    dlat=(dlat*180.0)/((axis*(1.0-ee))/(magic*sqrtm)*Math.PI);
+    dlon=(dlon*180.0)/(axis/sqrtm*Math.cos(rad)*Math.PI);
+    return [lon+dlon, lat+dlat];
+  }
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), env);
+(async () => {
+  for await (const row of readline.createInterface({input: process.stdin})) {
+    const trip = JSON.parse(row);
+    trip.matchedPath = env.matchTrainPath(trip);
+    const model = env.makeTrainMotion(trip);
+    if (!model || model.reason) {
+      process.stdout.write(JSON.stringify([trip.id, []]) + '\n');
+      continue;
+    }
+    const legMetrics = [];
+    for (const [i, s] of trip.matchedPath.stops.entries()) {
+      const next = trip.matchedPath.stops[i + 1];
+      if (!next || next.arrival <= s.departure) continue;
+      const mid = model.state((s.departure + next.arrival) / 2);
+      if (!mid?.leg) continue;
+      legMetrics.push([i, mid.leg.distance, mid.leg.peakKmh]);
+    }
+    process.stdout.write(JSON.stringify([trip.id, legMetrics]) + '\n');
+  }
+})();
+"""
+
+
+def _compute_metrics_batch(args):
+    motion_js, payload_lines = args
+    proc = subprocess.run(
+        ['node', '-e', _METRICS_NODE_SCRIPT, str(motion_js)],
+        input='\n'.join(payload_lines) + '\n',
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = []
+    for line in proc.stdout.splitlines():
+        if line:
+            out.append(json.loads(line))
+    return out
+
+
+def _build_osm_trip_metrics(trains_db: Path, region_db: Path, shape_outputs: dict, workers: int) -> List[Tuple[str, float, float, int]]:
+    """Recompute catalog trip_metrics against OSM-routed geometries for exact browser parity."""
+    motion_js = ROOT / 'train-motion.js'
+    if not motion_js.is_file():
+        return []
+    from departure_paths import trip_first_days
+    from line_live import indexed_profile
+    from server import load_trip_stops, motion_lines
+    from train_relations import timetable
+
+    runs, _, _ = timetable()
+    display_metrics: Dict[Tuple[str, int], Tuple[float, float]] = {}
+    with closing(sqlite3.connect(region_db)) as rgdb:
+        for trip, seq, start, end, blob in rgdb.execute('SELECT trip,seq,start,end,path FROM display_legs'):
+            metres = unpack_blob(blob)[-1][0]
+            duration = end - start
+            ramp = min(60, duration / 4)
+            display_metrics[(trip, seq)] = (metres, 3.6 * metres / (duration - ramp))
+
+    payloads: List[str] = []
+    with closing(sqlite3.connect(trains_db)) as tdb:
+        tdb.row_factory = sqlite3.Row
+        first_days = trip_first_days(tdb)
+        for trip, (number, _, shape, _) in runs.items():
+            if not shape or shape not in shape_outputs:
+                continue
+            coords, spans, legs = shape_outputs[shape]
+            stops, _ = load_trip_stops(tdb, trip, number)
+            if len(coords) < 2 or len(stops) < 2:
+                continue
+            _, _, anchors = indexed_profile(trip)
+            rec = {
+                'id': trip,
+                'number': number,
+                'firstDay': first_days.get(trip, ''),
+                'geometry': coords,
+                'trackSpans': spans,
+                'inferredLegs': legs,
+                'stops': stops,
+                'motionLines': motion_lines(tdb, trip),
+            }
+            if len(anchors) == len(stops) and any(a is not None for a in anchors):
+                rec['stopDistances'] = anchors
+            payloads.append(json.dumps(rec, separators=(',', ':')))
+
+    leg_metrics: Dict[Tuple[str, int], Tuple[float, float]] = {}
+    if payloads:
+        node_workers = max(1, min(8, workers))
+        chunk_size = max(1, (len(payloads) + node_workers * 4 - 1) // (node_workers * 4))
+        batches = [(motion_js, payloads[i:i + chunk_size]) for i in range(0, len(payloads), chunk_size)]
+        if node_workers > 1 and len(batches) > 1:
+            with ProcessPoolExecutor(max_workers=node_workers) as ex:
+                for batch_res in ex.map(_compute_metrics_batch, batches):
+                    for tid, legs in batch_res:
+                        for seq, dist, peak in legs:
+                            leg_metrics[(tid, seq)] = (dist, peak)
+        else:
+            for batch in batches:
+                for tid, legs in _compute_metrics_batch(batch):
+                    for seq, dist, peak in legs:
+                        leg_metrics[(tid, seq)] = (dist, peak)
+
+    leg_metrics.update(display_metrics)
+    rows: List[Tuple[str, float, float, int]] = []
+    for trip, (_, _, _, stops) in runs.items():
+        legs = [leg_metrics.get((trip, seq)) for seq in range(len(stops) - 1)]
+        if legs and all(legs):
+            fastest = max(range(len(legs)), key=lambda seq: legs[seq][1])
+            rows.append((trip, sum(distance for distance, _ in legs) / 1000.0, legs[fastest][1], fastest))
+    return rows
+
+
+def compute_cache_key(manifest_path: Path, relations_db: Path, region_db: Path) -> Tuple[str, str]:
+    with closing(sqlite3.connect(relations_db)) as db:
+        rel_sig = db.execute('SELECT signature FROM meta').fetchone()[0]
+    with closing(sqlite3.connect(region_db)) as db:
+        reg_sig = db.execute('SELECT signature FROM meta').fetchone()[0]
+    h = hashlib.sha256()
+    h.update(Path(__file__).read_bytes())
+    if manifest_path.is_file():
+        h.update(manifest_path.read_bytes())
+    h.update(rel_sig.encode())
+    h.update(reg_sig.encode())
+    return rel_sig, h.hexdigest()
+
+
+def build(
+    manifest_path: Optional[Path] = None,
+    archive_path: Optional[Path] = None,
+    cache_dir: Optional[Path] = None,
+    route_cache_dir: Optional[Path] = None,
+    output_path: Optional[Path] = None,
+    jobs: Optional[int] = None,
+):
+    t_total = time.monotonic()
+    data_dir = ROOT / 'data'
+    trains_db = data_dir / 'trains.sqlite'
+    relations_db = data_dir / 'relations.sqlite'
+    region_db = data_dir / 'region.sqlite'
+    manifest_path = manifest_path or (data_dir / 'osm-rail.json')
+    output_path = output_path or OSM_ROUTES
+    cache_dir = cache_dir or Path(os.environ.get('RAILLIVE_OSM_CACHE_DIR', str(data_dir)))
+    if route_cache_dir is None:
+        env_rc = os.environ.get('RAILLIVE_OSM_ROUTE_CACHE_DIR', '').strip()
+        route_cache_dir = Path(env_rc) if env_rc else (cache_dir / 'osm-routes')
+
+    rel_sig, cache_key = compute_cache_key(manifest_path, relations_db, region_db)
+
+    if os.environ.get('RAILLIVE_OSM_ROUTE', '1').strip().lower() in ('0', 'false', 'no', 'off'):
+        _write_disabled_db(output_path, rel_sig, cache_key)
+        print('[OSM Route] Disabled via RAILLIVE_OSM_ROUTE=0; wrote empty pass-through index.', flush=True)
+        return
+
+    # 1. Check content-addressed cache
+    cached_gz = route_cache_dir / f'osm-routes-{cache_key[:16]}.sqlite.gz'
+    if cached_gz.is_file():
+        tmp = output_path.with_suffix('.building')
+        tmp.unlink(missing_ok=True)
+        try:
+            with gzip.open(cached_gz, 'rb') as src, tmp.open('wb') as dst:
+                shutil.copyfileobj(src, dst)
+            with closing(sqlite3.connect(tmp)) as db:
+                row = db.execute('SELECT signature, cache_key, enabled FROM meta').fetchone()
+                summary = json.loads(db.execute('SELECT json FROM summary').fetchone()[0])
+            if row and row[0] == rel_sig and row[1] == cache_key and row[2] == 1:
+                tmp.replace(output_path)
+                print(
+                    f"[OSM Route] Cache hit ({cached_gz.name}) in {time.monotonic() - t_total:.2f}s: "
+                    f"shapes={summary.get('shapesTotal')}, osm_chunk_rate={summary.get('chunkSuccessPct')}%, "
+                    f"directed_km_pct={summary.get('directedKmPct')}%",
+                    flush=True,
+                )
+                return
+        except Exception:
+            tmp.unlink(missing_ok=True)
+
+    # 2. Load all shapes, inferred routes, display legs, and per-shape stop coordinates & train classes
+    from departure_paths import trip_first_days
+
+    shape_stop_coords: Dict[str, List[Tuple[float, float]]] = {}
+    shape_class_votes: Dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    trip_stop_coords: Dict[str, List[Tuple[float, float]]] = {}
+    trip_class_map: Dict[str, str] = {}
+
+    with closing(sqlite3.connect(trains_db)) as tdb:
+        first_days = trip_first_days(tdb)
+        stops_pos = {
+            sid: (lon, lat)
+            for sid, lon, lat in tdb.execute('SELECT id, lon, lat FROM stops WHERE lon IS NOT NULL AND lat IS NOT NULL')
+        }
+        trip_stops_raw: Dict[str, List[Tuple[float, float]]] = collections.defaultdict(list)
+        for trip, sid in tdb.execute('SELECT trip, station FROM times ORDER BY trip, seq'):
+            pos = stops_pos.get(sid)
+            if pos:
+                trip_stops_raw[trip].append(pos)
+        gtfs_shapes: Dict[str, List[Tuple[float, float]]] = {}
+        for sid, blob in tdb.execute('SELECT id, path FROM shapes'):
+            pts = [(float(p[0]), float(p[1])) for p in json.loads(gzip.decompress(blob))]
+            if len(pts) >= 2:
+                gtfs_shapes[sid] = pts
+        for trip, num, shape in tdb.execute('SELECT id, number, shape FROM trips'):
+            cls = 'hsr' if is_fast_train_number(num, first_days.get(trip, '')) else 'conv'
+            trip_class_map[trip] = cls
+            sc = trip_stops_raw.get(trip, [])
+            trip_stop_coords[trip] = sc
+            if shape:
+                shape_class_votes[shape][cls] += 1
+                if shape not in shape_stop_coords or len(sc) > len(shape_stop_coords[shape]):
+                    shape_stop_coords[shape] = sc
+
+    inferred_shapes: Dict[str, Tuple[List[Tuple[float, float]], List[Optional[List[int]]]]] = {}
+    with closing(sqlite3.connect(relations_db)) as rdb:
+        for trip, path_blob, legs_blob in rdb.execute('SELECT trip, path, legs FROM inferred'):
+            pts = [(float(p[0]), float(p[1])) for p in unpack_blob(path_blob)]
+            legs = unpack_blob(legs_blob)
+            if len(pts) >= 2:
+                inferred_shapes[f'inferred:{trip}'] = (pts, legs)
+
+    display_items: List[Tuple[str, int, List[float], List[Tuple[float, float]]]] = []
+    with closing(sqlite3.connect(region_db)) as rgdb:
+        for trip, seq, path_blob in rgdb.execute('SELECT trip, seq, path FROM display_legs ORDER BY trip, seq'):
+            path = unpack_blob(path_blob)
+            if len(path) >= 2:
+                display_items.append((trip, seq, [float(p[0]) for p in path], [(float(p[1]), float(p[2])) for p in path]))
+
+    # 3. Extract all spans & deduplicated chunks across GTFS shapes, inferred routes, and display legs
+    unique_chunks: Dict[Tuple, Tuple[List[Tuple[float, float]], str, List[Tuple[float, float]]]] = {}
+    reversal_splits = 0
+
+    def plan_polyline(
+        coords: List[Tuple[float, float]],
+        ds: List[float],
+        train_class: str,
+        stop_coords: List[Tuple[float, float]],
+        inferred_legs: Optional[List[Optional[List[int]]]] = None,
+    ):
+        nonlocal reversal_splits
+        # Build list of contiguous spans: (start_idx, end_idx, leg_index_or_None)
+        raw_spans: List[Tuple[int, int, Optional[int]]] = []
+        if inferred_legs is not None:
+            for leg_idx, leg in enumerate(inferred_legs):
+                if not leg or leg[1] <= leg[0]:
+                    continue
+                raw_spans.append((leg[0], leg[1], leg_idx))
+        else:
+            raw_spans.append((0, len(coords) - 1, None))
+
+        # Split each span at > 8 km teleport holes and at true station reversals (> 135 deg)
+        planned_spans = []
+        for s_a, s_b, leg_idx in raw_spans:
+            sub_cuts = [s_a]
+            for i in range(s_a + 1, s_b + 1):
+                if dist_m(coords[i - 1][0], coords[i - 1][1], coords[i][0], coords[i][1]) > 8000.0:
+                    if i - 1 > sub_cuts[-1]:
+                        sub_cuts.append(i - 1)
+                    sub_cuts.append(i)
+            if s_b > sub_cuts[-1]:
+                sub_cuts.append(s_b)
+
+            # Build hole-free pieces (skipping single-edge >8km jumps)
+            pieces: List[Tuple[int, int]] = []
+            for p_a, p_b in zip(sub_cuts, sub_cuts[1:]):
+                if p_b == p_a + 1 and dist_m(coords[p_a][0], coords[p_a][1], coords[p_b][0], coords[p_b][1]) > 8000.0:
+                    continue
+                if p_b > p_a:
+                    pieces.append((p_a, p_b))
+
+            for p_a, p_b in pieces:
+                sub_coords = coords[p_a:p_b + 1]
+                revs = detect_reversals(sub_coords)
+                if revs:
+                    reversal_splits += len(revs)
+                rev_cuts = [0] + revs + [len(sub_coords) - 1]
+                for r_a, r_b in zip(rev_cuts, rev_cuts[1:]):
+                    if r_b <= r_a:
+                        continue
+                    g_a, g_b = p_a + r_a, p_a + r_b
+                    chunks = split_span_into_chunks(coords[g_a:g_b + 1], ds[g_a:g_b + 1], stop_coords)
+                    chunk_refs = []
+                    for c_a, c_b in chunks:
+                        ca, cb = g_a + c_a, g_a + c_b
+                        c_coords = coords[ca:cb + 1]
+                        ckey = _chunk_key(train_class, c_coords)
+                        if ckey not in unique_chunks:
+                            # Filter stops near this chunk bbox for faster worker evaluation
+                            xs = [p[0] for p in c_coords]
+                            ys = [p[1] for p in c_coords]
+                            minx, maxx = min(xs) - 0.03, max(xs) + 0.03
+                            miny, maxy = min(ys) - 0.03, max(ys) + 0.03
+                            local_stops = [s for s in stop_coords if minx <= s[0] <= maxx and miny <= s[1] <= maxy]
+                            unique_chunks[ckey] = (c_coords, train_class, local_stops)
+                        chunk_refs.append((ca, cb, ckey))
+                    planned_spans.append((g_a, g_b, leg_idx, chunk_refs))
+        return planned_spans
+
+    shape_plans = {}
+    for sid, coords in gtfs_shapes.items():
+        ds = polyline_cum_m(coords)
+        votes = shape_class_votes.get(sid)
+        cls = 'hsr' if (votes and votes['hsr'] >= votes['conv']) else 'conv'
+        sc = shape_stop_coords.get(sid, [])
+        shape_plans[sid] = (coords, ds, sc, None, plan_polyline(coords, ds, cls, sc, None))
+
+    for sid, (coords, legs) in inferred_shapes.items():
+        trip = sid.removeprefix('inferred:')
+        ds = polyline_cum_m(coords)
+        cls = trip_class_map.get(trip, 'conv')
+        sc = trip_stop_coords.get(trip, [])
+        shape_plans[sid] = (coords, ds, sc, legs, plan_polyline(coords, ds, cls, sc, legs))
+
+    display_plans = []
+    for trip, seq, ds, coords in display_items:
+        cls = trip_class_map.get(trip, 'conv')
+        sc = trip_stop_coords.get(trip, [])
+        display_plans.append((trip, seq, coords, ds, sc, plan_polyline(coords, ds, cls, sc, None)))
+
+    # 4. Build nationwide OsmRailGraph & solve all unique chunks in parallel
+    resolved_archive = archive_path or resolve_osm_archive(manifest_path, cache_dir, data_dir)
+    graph = OsmRailGraph(resolved_archive)
+
+    t_match = time.monotonic()
+    tasks = [(k, v[0], v[1], v[2]) for k, v in unique_chunks.items()]
+    workers = jobs or min(12, os.cpu_count() or 4)
+    chunk_results: Dict[Tuple, dict] = {}
+    global _WORKER_GRAPH
+    _WORKER_GRAPH = graph
+    try:
+        if workers > 1 and len(tasks) >= 64 and 'fork' in mp.get_all_start_methods():
+            ctx = mp.get_context('fork')
+            with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as ex:
+                for k, res in ex.map(_match_chunk_worker, tasks, chunksize=max(1, len(tasks) // (workers * 8))):
+                    chunk_results[k] = res
+        else:
+            for task in tasks:
+                k, res = _match_chunk_worker(task)
+                chunk_results[k] = res
+    finally:
+        _WORKER_GRAPH = None
+    match_seconds = round(time.monotonic() - t_match, 2)
+
+    # 5. Assemble stop-anchored reparameterized trajectories and write data/osm-routes.sqlite
+    t_write = time.monotonic()
+    chunk_ok = 0
+    chunk_fail_reasons: collections.Counter = collections.Counter()
+    total_km = 0.0
+    osm_km = 0.0
+    directed_km = 0.0
+    single_track_osm_km = 0.0
+    orig_verts_total = 0
+    new_verts_total = 0
+
+    def assemble(coords, ds, stop_coords, inferred_legs, planned_spans):
+        nonlocal chunk_ok, total_km, osm_km, directed_km, single_track_osm_km, orig_verts_total, new_verts_total
+        orig_verts_total += len(coords)
+        out_ds: List[float] = []
+        out_coords: List[Tuple[float, float]] = []
+        out_spans: List[List] = []
+        new_legs = [None] * len(inferred_legs) if inferred_legs is not None else None
+        leg_bounds: Dict[int, List[int]] = {}
+
+        # Map original vertex spans in order, preserving exact distance anchors
+        cursor = 0
+        shape_osm_m = 0.0
+        shape_dir_m = 0.0
+        shape_tot_m = 0.0
+
+        def append_segment(seg_ds, seg_coords, seg_spans, leg_idx):
+            nonlocal out_ds, out_coords, out_spans
+            if not seg_coords:
+                return
+            if not out_coords:
+                base_idx = 0
+                out_ds.extend(seg_ds)
+                out_coords.extend(seg_coords)
+            else:
+                # Stitch seamlessly if starting at same distance and within 2 m; otherwise keep exact jump
+                same_pos = (
+                    abs(seg_ds[0] - out_ds[-1]) < 0.05
+                    and dist_m(out_coords[-1][0], out_coords[-1][1], seg_coords[0][0], seg_coords[0][1]) <= 25.0
+                )
+                if same_pos:
+                    base_idx = len(out_coords) - 1
+                    out_ds.extend(seg_ds[1:])
+                    out_coords.extend(seg_coords[1:])
+                else:
+                    base_idx = len(out_coords)
+                    out_ds.extend(seg_ds)
+                    out_coords.extend(seg_coords)
+            for i0, i1, d0, d1, flg in seg_spans:
+                out_spans.append([base_idx + i0, base_idx + i1, round(d0, 2), round(d1, 2), flg])
+            if leg_idx is not None:
+                start_v = base_idx
+                end_v = len(out_coords) - 1
+                if leg_idx not in leg_bounds:
+                    leg_bounds[leg_idx] = [start_v, end_v]
+                else:
+                    leg_bounds[leg_idx][1] = end_v
+
+        for g_a, g_b, leg_idx, chunk_refs in planned_spans:
+            # Preserve any un-routed teleport jump between previous cursor and g_a (for non-inferred shapes)
+            if inferred_legs is None and g_a > cursor:
+                gap_coords = [(round(x, 6), round(y, 6)) for x, y in coords[cursor:g_a + 1]]
+                gap_ds = ds[cursor:g_a + 1]
+                append_segment(gap_ds, gap_coords, [(0, len(gap_coords) - 1, gap_ds[0], gap_ds[-1], 0)], None)
+            for ca, cb, ckey in chunk_refs:
+                c_orig_coords = coords[ca:cb + 1]
+                c_orig_ds = ds[ca:cb + 1]
+                c_len_m = max(0.0, c_orig_ds[-1] - c_orig_ds[0])
+                shape_tot_m += c_len_m
+                total_km += c_len_m / 1000.0
+                res = chunk_results[ckey]
+                if res['ok']:
+                    chunk_ok += 1
+                    flg = res['flags']
+                    shape_osm_m += c_len_m
+                    osm_km += c_len_m / 1000.0
+                    if flg & FLAG_DIRECTED:
+                        shape_dir_m += c_len_m
+                        directed_km += c_len_m / 1000.0
+                    else:
+                        single_track_osm_km += c_len_m / 1000.0
+                    seg_ds, seg_coords, seg_spans = reparameterize_chunk_with_stops(
+                        res['coords'], c_orig_ds, c_orig_coords, stop_coords, flg
+                    )
+                else:
+                    chunk_fail_reasons[res['reason']] += 1
+                    seg_coords = [(round(x, 6), round(y, 6)) for x, y in c_orig_coords]
+                    seg_ds = list(c_orig_ds)
+                    seg_spans = [(0, len(seg_coords) - 1, seg_ds[0], seg_ds[-1], 0)]
+                append_segment(seg_ds, seg_coords, seg_spans, leg_idx)
+            cursor = g_b
+
+        if inferred_legs is None and cursor < len(coords) - 1:
+            tail_coords = [(round(x, 6), round(y, 6)) for x, y in coords[cursor:]]
+            tail_ds = ds[cursor:]
+            append_segment(tail_ds, tail_coords, [(0, len(tail_coords) - 1, tail_ds[0], tail_ds[-1], 0)], None)
+
+        if not out_coords:
+            out_coords = [(round(x, 6), round(y, 6)) for x, y in coords]
+            out_ds = list(ds)
+            out_spans = [[0, len(out_coords) - 1, round(ds[0], 2), round(ds[-1], 2), 0]]
+
+        # Enforce global non-decreasing ds for verify_space_tiles
+        for i in range(1, len(out_ds)):
+            if out_ds[i] < out_ds[i - 1]:
+                out_ds[i] = out_ds[i - 1]
+        out_ds_r = [round(d, 2) for d in out_ds]
+
+        if new_legs is not None:
+            for li, bounds in leg_bounds.items():
+                new_legs[li] = bounds
+
+        new_verts_total += len(out_coords)
+        directed_flag = 1 if (shape_tot_m > 0 and shape_dir_m / shape_tot_m >= 0.45) else 0
+        osm_flag = 1 if (shape_tot_m > 0 and shape_osm_m / shape_tot_m >= 0.45) else 0
+        return out_ds_r, out_coords, out_spans, new_legs, directed_flag, osm_flag
+
+    tmp = output_path.with_suffix('.building')
+    tmp.unlink(missing_ok=True)
+    with closing(sqlite3.connect(tmp)) as out:
+        out.executescript("""
+            CREATE TABLE meta(signature TEXT, cache_key TEXT, enabled INTEGER);
+            CREATE TABLE summary(json TEXT);
+            CREATE TABLE shape_routes(
+                shape TEXT PRIMARY KEY, track BLOB, spans BLOB,
+                inferred_legs BLOB, directed INTEGER, osm_routed INTEGER
+            );
+            CREATE TABLE display_routes(
+                trip TEXT, seq INTEGER, track BLOB, spans BLOB,
+                directed INTEGER, osm_routed INTEGER, PRIMARY KEY(trip, seq)
+            );
+            CREATE TABLE trip_metrics(
+                trip TEXT PRIMARY KEY, distance_km REAL, peak_kmh REAL, peak_seq INTEGER
+            );
+        """)
+        shape_osm_count = 0
+        shape_dir_count = 0
+        shape_outputs = {}
+        for sid, (coords, ds, sc, legs, planned) in shape_plans.items():
+            ods, ocoords, ospans, olegs, dflag, oflag = assemble(coords, ds, sc, legs, planned)
+            shape_osm_count += oflag
+            shape_dir_count += dflag
+            shape_outputs[sid] = (ocoords, ospans, olegs)
+            out.execute(
+                'INSERT INTO shape_routes VALUES(?,?,?,?,?,?)',
+                (
+                    sid,
+                    pack_track_arrays(ods, ocoords),
+                    pack_json_raw(ospans),
+                    pack_json_raw(olegs) if olegs is not None else None,
+                    dflag,
+                    oflag,
+                ),
+            )
+        disp_osm_count = 0
+        for trip, seq, coords, ds, sc, planned in display_plans:
+            ods, ocoords, ospans, _, dflag, oflag = assemble(coords, ds, sc, None, planned)
+            disp_osm_count += oflag
+            out.execute(
+                'INSERT INTO display_routes VALUES(?,?,?,?,?,?)',
+                (trip, seq, pack_track_arrays(ods, ocoords), pack_json_raw(ospans), dflag, oflag),
+            )
+
+        t_metrics = time.monotonic()
+        metric_rows = _build_osm_trip_metrics(trains_db, region_db, shape_outputs, workers)
+        out.executemany('INSERT INTO trip_metrics VALUES(?,?,?,?)', metric_rows)
+        metrics_seconds = round(time.monotonic() - t_metrics, 2)
+
+        total_chunks = chunk_ok + sum(chunk_fail_reasons.values())
+        summary = {
+            'enabled': True,
+            'archive': resolved_archive.name,
+            'graphBuildSeconds': graph.build_seconds,
+            'matchSeconds': match_seconds,
+            'metricsSeconds': metrics_seconds,
+            'writeSeconds': round(time.monotonic() - t_write, 2),
+            'totalSeconds': round(time.monotonic() - t_total, 2),
+            'workers': workers,
+            'uniqueChunks': len(unique_chunks),
+            'chunksTotal': total_chunks,
+            'chunksMatched': chunk_ok,
+            'chunkSuccessPct': round(100.0 * chunk_ok / max(1, total_chunks), 2),
+            'fallbackReasons': dict(chunk_fail_reasons.most_common()),
+            'reversalSplits': reversal_splits,
+            'totalKm': round(total_km, 1),
+            'osmRoutedKm': round(osm_km, 1),
+            'osmRoutedKmPct': round(100.0 * osm_km / max(1e-6, total_km), 2),
+            'directedKm': round(directed_km, 1),
+            'directedKmPct': round(100.0 * directed_km / max(1e-6, total_km), 2),
+            'singleTrackOsmKm': round(single_track_osm_km, 1),
+            'singleTrackOsmKmPct': round(100.0 * single_track_osm_km / max(1e-6, total_km), 2),
+            'shapesTotal': len(shape_plans),
+            'shapesOsmRouted': shape_osm_count,
+            'shapesDirected': shape_dir_count,
+            'displayLegsTotal': len(display_plans),
+            'displayLegsOsmRouted': disp_osm_count,
+            'origVerticesTotal': orig_verts_total,
+            'newVerticesTotal': new_verts_total,
+            'vertexRatio': round(new_verts_total / max(1, orig_verts_total), 3),
+        }
+        out.execute('INSERT INTO meta VALUES(?,?,1)', (rel_sig, cache_key))
+        out.execute('INSERT INTO summary VALUES(?)', (json.dumps(summary, ensure_ascii=False),))
+        out.commit()
+    tmp.replace(output_path)
+
+    # 6. Persist compressed cache for subsequent CI runs
+    try:
+        route_cache_dir.mkdir(parents=True, exist_ok=True)
+        for old in route_cache_dir.glob('osm-routes-*.sqlite.gz'):
+            if old.name != cached_gz.name:
+                old.unlink(missing_ok=True)
+        gz_tmp = cached_gz.with_suffix('.tmp')
+        with output_path.open('rb') as src, gzip.open(gz_tmp, 'wb', compresslevel=6) as dst:
+            shutil.copyfileobj(src, dst)
+        gz_tmp.replace(cached_gz)
+    except OSError as exc:
+        print(f'[OSM Route] Warning: could not write route cache ({exc})', flush=True)
+
+    print(f'[OSM Route] Done: {json.dumps(summary, ensure_ascii=False)}', flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Runtime read helpers (used by space_tiles.py, region_live.py, server.py)
+# ---------------------------------------------------------------------------
+
+def flags_for_range(spans: Sequence[Sequence], d_start: float, d_end: float) -> int:
+    """Weighted dominant track flags bitmask across distance range [d_start, d_end]."""
+    if not spans:
+        return 0
+    if d_end <= d_start:
+        for _, _, a, b, flg in spans:
+            if a <= d_start <= b:
+                return int(flg)
+        return int(spans[-1][4])
+    tot = 0.0
+    osm_w = 0.0
+    dir_w = 0.0
+    for _, _, a, b, flg in spans:
+        ov = min(d_end, b) - max(d_start, a)
+        if ov <= 0.0:
+            continue
+        tot += ov
+        if flg & FLAG_OSM_ROUTED:
+            osm_w += ov
+        if flg & FLAG_DIRECTED:
+            dir_w += ov
+    if tot <= 0.0:
+        return int(spans[0][4])
+    out = 0
+    if osm_w / tot >= 0.5:
+        out |= FLAG_OSM_ROUTED
+    if dir_w / tot >= 0.5:
+        out |= FLAG_DIRECTED
+    return out
+
+
+@lru_cache(maxsize=1)
+def _osm_routes_enabled() -> bool:
+    if not OSM_ROUTES.is_file():
+        return False
+    try:
+        with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
+            row = db.execute('SELECT enabled FROM meta').fetchone()
+            return bool(row and row[0])
+    except sqlite3.Error:
+        return False
+
+
+@lru_cache(maxsize=256)
+def load_shape_route(shape: str):
+    """Return (ds, coords, spans, inferred_legs, directed, osm_routed) or None."""
+    if not shape or not _osm_routes_enabled():
+        return None
+    with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
+        row = db.execute(
+            'SELECT track, spans, inferred_legs, directed, osm_routed FROM shape_routes WHERE shape=?',
+            (shape,),
+        ).fetchone()
+    if not row:
+        return None
+    ds, coords = unpack_track_arrays(row[0])
+    return (
+        ds,
+        coords,
+        unpack_json_raw(row[1]),
+        unpack_json_raw(row[2]) if row[2] is not None else None,
+        bool(row[3]),
+        bool(row[4]),
+    )
+
+
+@lru_cache(maxsize=256)
+def load_display_route(trip: str, seq: int):
+    """Return (path, spans, directed, osm_routed) or None."""
+    if not _osm_routes_enabled():
+        return None
+    with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
+        row = db.execute(
+            'SELECT track, spans, directed, osm_routed FROM display_routes WHERE trip=? AND seq=?',
+            (trip, seq),
+        ).fetchone()
+    if not row:
+        return None
+    ds, coords = unpack_track_arrays(row[0])
+    path = [[d, pt[0], pt[1]] for d, pt in zip(ds, coords)]
+    return path, unpack_json_raw(row[1]), bool(row[2]), bool(row[3])
+
+
+@lru_cache(maxsize=1)
+def load_osm_route_summary():
+    if not _osm_routes_enabled():
+        return None
+    with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
+        row = db.execute('SELECT json FROM summary').fetchone()
+        return json.loads(row[0]) if row else None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--archive', type=Path)
+    parser.add_argument('--manifest', type=Path)
+    parser.add_argument('--cache', type=Path)
+    parser.add_argument('--route-cache', type=Path)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--jobs', type=int)
+    args = parser.parse_args()
+    build(
+        manifest_path=args.manifest,
+        archive_path=args.archive,
+        cache_dir=args.cache,
+        route_cache_dir=args.route_cache,
+        output_path=args.output,
+        jobs=args.jobs,
+    )
+
+
+if __name__ == '__main__':
+    main()

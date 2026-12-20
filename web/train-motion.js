@@ -17,18 +17,52 @@ function peerDistance(samples, t) {
 
 // Geometry distances use the unshifted GTFS coordinates; apply the basemap
 // transform only when drawing. All internal motion quantities use metres and seconds.
-function motionPath(points) {
+function motionPath(points, trackSpans = null) {
   const metres = Math.PI * 6371008.8 / 180;
   const segments = [];
+  const distances = new Array(points.length).fill(0);
   let length = 0;
-  for (let i = 1; i < points.length; i++) {
-    const [x,y] = points[i-1], [u,v] = points[i];
-    const scale = metres * Math.cos((y+v)*Math.PI/360);
-    const dx = (u-x)*scale, dy = (v-y)*metres;
-    const size = Math.hypot(dx,dy);
-    if (!size) continue;
-    segments.push({x,y,u,v,scale,dx,dy,size,start:length,end:length+size});
-    length += size;
+  if (trackSpans?.length) {
+    const raw = new Array(points.length).fill(0);
+    for (let i = 1; i < points.length; i++) {
+      const [x,y] = points[i-1], [u,v] = points[i];
+      raw[i] = raw[i-1] + metres * Math.hypot((u-x)*Math.cos((y+v)*Math.PI/360), v-y);
+    }
+    const assigned = new Uint8Array(points.length);
+    for (const [i0, i1, d0, d1] of trackSpans) {
+      if (i1 <= i0) continue;
+      const r0 = raw[i0], rSpan = raw[i1] - r0, dSpan = d1 - d0;
+      for (let i = i0; i <= i1; i++) {
+        const f = rSpan > 1e-9 ? (raw[i] - r0) / rSpan : (i - i0) / (i1 - i0);
+        distances[i] = d0 + f * dSpan;
+        assigned[i] = 1;
+      }
+    }
+    for (let i = 1; i < points.length; i++) {
+      if (!assigned[i]) distances[i] = distances[i-1] + (raw[i] - raw[i-1]);
+    }
+    for (let i = 1; i < points.length; i++) {
+      const start = distances[i-1], end = distances[i];
+      if (!(end > start)) continue;
+      const [x,y] = points[i-1], [u,v] = points[i];
+      const scale = metres * Math.cos((y+v)*Math.PI/360);
+      const dx = (u-x)*scale, dy = (v-y)*metres;
+      const size = Math.hypot(dx,dy);
+      if (!size) continue;
+      segments.push({x,y,u,v,scale,dx,dy,size,start,end});
+    }
+    length = distances.length ? distances[distances.length - 1] : 0;
+  } else {
+    for (let i = 1; i < points.length; i++) {
+      const [x,y] = points[i-1], [u,v] = points[i];
+      const scale = metres * Math.cos((y+v)*Math.PI/360);
+      const dx = (u-x)*scale, dy = (v-y)*metres;
+      const size = Math.hypot(dx,dy);
+      if (!size) { distances[i] = length; continue; }
+      segments.push({x,y,u,v,scale,dx,dy,size,start:length,end:length+size});
+      length += size;
+      distances[i] = length;
+    }
   }
   function project(lon, lat, after = -1) {
     let best = null, gap = 1200;
@@ -37,7 +71,7 @@ function motionPath(points) {
           lon < Math.min(s.x,s.u)-0.025 || lon > Math.max(s.x,s.u)+0.025) continue;
       const x = (lon-s.x)*s.scale, y = (lat-s.y)*metres;
       const f = Math.max(0, Math.min(1,(x*s.dx+y*s.dy)/(s.size*s.size)));
-      const at = s.start + f*s.size, error = Math.hypot(x-f*s.dx,y-f*s.dy);
+      const at = s.start + f*(s.end-s.start), error = Math.hypot(x-f*s.dx,y-f*s.dy);
       if (at > after && error < gap) { best = at; gap = error; }
     }
     return best;
@@ -49,17 +83,18 @@ function motionPath(points) {
       if (segments[mid].end < at) lo=mid+1;
       else hi=mid;
     }
-    const s=segments[lo], f=Math.max(0,Math.min(1,(at-s.start)/s.size));
+    const s=segments[lo], span=s.end-s.start || 1;
+    const f=Math.max(0,Math.min(1,(at-s.start)/span));
     return [s.x+(s.u-s.x)*f,s.y+(s.v-s.y)*f];
   }
   function pointExtended(at) {
     if (!segments.length) return [0,0];
     if (at < 0) {
-      const s=segments[0], f=(at-s.start)/s.size;
+      const s=segments[0], f=(at-s.start)/(s.end-s.start || 1);
       return [s.x+(s.u-s.x)*f,s.y+(s.v-s.y)*f];
     }
     if (at > length) {
-      const s=segments[segments.length-1], f=(at-s.start)/s.size;
+      const s=segments[segments.length-1], f=(at-s.start)/(s.end-s.start || 1);
       return [s.x+(s.u-s.x)*f,s.y+(s.v-s.y)*f];
     }
     return point(at);
@@ -67,7 +102,18 @@ function motionPath(points) {
   function between(start,end) {
     return [point(start),...segments.filter(s=>s.end>start && s.end<end).map(s=>[s.u,s.v]),point(end)];
   }
-  return {project, point, pointExtended, between, length};
+  function flagsAt(at) {
+    if (!trackSpans?.length) return null;
+    let lo=0, hi=trackSpans.length-1;
+    while (lo<hi) {
+      const mid=(lo+hi)>>>1;
+      if (trackSpans[mid][3] < at) lo=mid+1;
+      else hi=mid;
+    }
+    const flg=trackSpans[lo]?.[4] || 0;
+    return {directedTrack:Boolean(flg&1),osmRouted:Boolean(flg&2)};
+  }
+  return {project, point, pointExtended, between, length, distances, flagsAt};
 }
 
 function motionSections(path, lines) {
@@ -262,20 +308,16 @@ function motionLeg(start, end, duration, sections, fast, approach = null) {
 
 function matchTrainPath(trip) {
   if (!trip.geometry?.length) return null;
-  const path=motionPath(trip.geometry);
+  const path=motionPath(trip.geometry,trip.trackSpans);
   if (!path.length) return null;
-  const distances=[0];
-  if (trip.inferredLegs) {
-    for (let i=1;i<trip.geometry.length;i++) {
-      const [x,y]=trip.geometry[i-1], [u,v]=trip.geometry[i];
-      distances.push(distances[i-1]+Math.PI*6371008.8/180*Math.hypot((u-x)*Math.cos((y+v)*Math.PI/360),v-y));
-    }
-  }
+  const distances=trip.inferredLegs ? path.distances : null;
   let previous=-1;
   const stops=trip.stops.map((stop,i)=>{
     const coord=hasPosition(stop) ? [stop.lon,stop.lat] : stop.mapPosition && fromMapCoordinates(...stop.mapPosition);
-    let at=trip.inferredLegs ? distances[trip.inferredLegs[i]?.[0] ?? trip.inferredLegs[i-1]?.[1]] ?? null : coord ? path.project(...coord,previous) : null;
-    if (at===null && !trip.inferredLegs && hasPosition(stop) && stop.mapPosition)
+    let at=trip.stopDistances?.length===trip.stops.length ? trip.stopDistances[i] ?? null
+      : trip.inferredLegs ? distances[trip.inferredLegs[i]?.[0] ?? trip.inferredLegs[i-1]?.[1]] ?? null
+      : coord ? path.project(...coord,previous) : null;
+    if (at===null && !trip.inferredLegs && !trip.stopDistances && hasPosition(stop) && stop.mapPosition)
       at=path.project(...fromMapCoordinates(...stop.mapPosition),previous);
     if (at!==null) previous=at;
     return {name:stop.name,at,arrival:timetableSeconds(stop.arrival),departure:timetableSeconds(stop.departure)};
