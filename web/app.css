@@ -348,3 +348,16 @@ table .train-number-change{margin-left:6px;vertical-align:middle}
 @media(prefers-reduced-motion:reduce){
   .gps-ctrl .gps-locate-button[data-state=locating],.gps-user-pulse{animation:none}
 }
+
+.routing-debug-pill{position:fixed;left:12px;bottom:76px;z-index:5;display:flex;flex-direction:column;gap:3px;max-width:min(440px,calc(100vw - 24px));padding:7px 10px;border:1px solid #ff00cc88;border-radius:8px;background:#161d24eb;color:#f1f5f9;font-size:12px;line-height:1.4;font-variant-numeric:tabular-nums;box-shadow:0 4px 16px #00000044;pointer-events:auto}
+.routing-debug-pill[hidden]{display:none}
+.routing-debug-pill .debug-legend{display:flex;flex-wrap:wrap;gap:8px;font-size:11px;color:#cbd5e1}
+.routing-debug-pill .debug-swatch{display:inline-flex;align-items:center;gap:4px}
+.routing-debug-pill .debug-swatch::before{content:"";width:10px;height:3px;border-radius:2px;background:currentColor}
+.routing-debug-pill .sw-double{color:#06b6d4}
+.routing-debug-pill .sw-single{color:#f59e0b}
+.routing-debug-pill .sw-fallback{color:#ff00cc}
+.routing-debug-summary{margin:6px 0 8px;padding:6px 8px;border-left:3px solid #ff00cc;border-radius:4px;background:#fff0fb;color:#4a1240;font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums}
+@media(max-width:680px){
+  .routing-debug-pill{bottom:118px;font-size:11px}
+}

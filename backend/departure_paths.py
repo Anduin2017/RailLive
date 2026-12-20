@@ -747,12 +747,14 @@ def save_fallbacks(out,runs,locations,calendar):
         first_days=trip_first_days(db)
         donors=DonorRoutes(runs,inherited_shapes(db))
     fast_network=TrackNetwork(original_shapes(include=high_speed, exclude=ordinary))
+    slow_network=TrackNetwork(original_shapes(exclude=high_speed))
     network=TrackNetwork(original_shapes())
     witnesses=TimetableCorridors(runs,ordinary,calendar,tiles,corridors)
     for trip,(number,service,shape,calls) in runs.items():
         curve,times,anchors=indexed_profile(trip) if shape else ([],[],[])
         legs=inferred_route(trip)[1] if shape.startswith('inferred:') else None
         is_hsr=trip in high_speed
+        is_ordinary=trip in ordinary
         first_day=first_days.get(trip,'')
         emu=emu_prefixes(first_day)
         fast_set=fast_prefixes(first_day)
@@ -777,7 +779,20 @@ def save_fallbacks(out,runs,locations,calendar):
                 path[0],path[-1]=start,end
                 kind='时刻推算'
             else:
-                kind,path=(fast_network if is_hsr else network).route(start,end)
+                if is_hsr:
+                    kind,path=fast_network.route(start,end)
+                elif is_ordinary:
+                    kind,path=slow_network.route(start,end)
+                    if kind=='路网推测':
+                        slow_len=cumulative(path)[-1]
+                        if slow_len*3.6>(arr-dep)*220:
+                            alt_kind,alt_path=network.route(start,end)
+                            if alt_kind=='路网推测' and cumulative(alt_path)[-1]*3.6<=(arr-dep)*220:
+                                kind,path=alt_kind,alt_path
+                    elif kind=='站间示意':
+                        kind,path=network.route(start,end)
+                else:
+                    kind,path=network.route(start,end)
                 if kind=='路网推测':
                     # A disconnected platform vertex can force the graph search
                     # past the destination to a distant crossover and back.

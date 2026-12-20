@@ -145,6 +145,19 @@ function trainMotionView(trip, host, runPicker) {
     return (h?h+':':'')+pad(Math.floor(seconds/60)%60)+':'+pad(seconds%60);
   }
 
+  function trackSourceLabel(sample) {
+    if (!sample) return '';
+    if (sample.display) {
+      const base=sample.display.kind || '推测径路';
+      if (sample.display.osmRouted) return base+(sample.display.directedTrack ? ' · OSM双线' : ' · OSM单线');
+      return base+' · 底图回退';
+    }
+    const meta=model?.path?.flagsAt?.(sample.at) || trip;
+    const prefix=sample.line?.name ? sample.line.name+' · ' : '';
+    if (meta?.osmRouted) return prefix+(meta.directedTrack ? 'OSM双线' : 'OSM单线');
+    return prefix+(trip.inferredLegs ? '推算回退' : 'GTFS回退');
+  }
+
   function updateJourney(t,sample) {
     const sec=Math.floor((t-run.serviceMidnight)/1000);
     if (sec===lastSecond) return;
@@ -161,7 +174,7 @@ function trainMotionView(trip, host, runPicker) {
     const event=waiting ? origin.depart : parked ? parked.depart : next?.arrive;
     etaValue.textContent=finished ? showTime(destination.arrival) : event==null ? '—' : duration(event-sec);
     note.textContent=parked ? parked.name+' '+showTime(parked.departure)+' 开' :
-      sample?.display?.kind || sample?.line?.name || (!sample && !waiting && !finished ? '本区间仅展示计划时刻' : '');
+      sample ? trackSourceLabel(sample) : (!waiting && !finished ? '本区间仅展示计划时刻' : '');
     note.hidden=!note.textContent;
     syncGpsNote();
     const percent=fraction(sec)*100;
@@ -196,6 +209,7 @@ function trainMotionView(trip, host, runPicker) {
   function removeMarker() {
     if (markerSource && map.getSource('selected-train')===markerSource) {
       // Detach cached symbol tiles before the regional renderer resumes.
+      if (map.getLayer('selected-train-debug-fallback')) map.removeLayer('selected-train-debug-fallback');
       map.removeLayer('selected-train-caption');
       map.removeLayer('selected-train-heading');
       map.removeSource('selected-train');
@@ -299,7 +313,8 @@ function trainMotionView(trip, host, runPicker) {
     const bearing=trackBearingAt(coord,at,30);
     if (bearing!==null) heading=bearing;
     heading ??= map.getBearing();
-    const head={type:'Feature',id:1,properties:{caption,bearing:heading,parked,opacity,prefix:activeNumber[0]},geometry:{type:'Point',coordinates:position}};
+    const head={type:'Feature',id:1,properties:{caption,bearing:heading,parked,opacity,prefix:activeNumber[0],
+      fallback:Boolean(!trackMeta?.osmRouted)},geometry:{type:'Point',coordinates:position}};
     if (sample.leg && sample.leg!==lastLeg) {
       lastLeg=sample.leg;
       departureAt=sample.leg.sample(0).at;

@@ -51,10 +51,14 @@ def infer_routes(src, out):
     first_days = trip_first_days(src)
 
     @lru_cache(maxsize=None)
-    def segment(station,dest,line,fast):
+    def segment(station,dest,line,fast,is_ordinary=False):
         routes = sorted(candidates[station,dest])
         if fast:
             routes = [route for route in routes if candidates[station,dest][route] in high_speed]
+        elif is_ordinary:
+            non_hsr = [route for route in routes if candidates[station,dest][route] not in high_speed]
+            if non_hsr:
+                routes = non_hsr
         if line:
             eligible=[]
             for route in routes:
@@ -87,9 +91,10 @@ def infer_routes(src, out):
     for trip, number in missing:
         coords, legs = [], []
         fast = trip in high_speed
+        is_ordinary = trip in ordinary
         for (station,_,dep),(dest,arr,_) in zip(calls[trip],calls[trip][1:]):
-            line = CONVENTIONAL_LINES.get(frozenset((station,dest))) if trip in ordinary else None
-            result = segment(station,dest,line,fast)
+            line = CONVENTIONAL_LINES.get(frozenset((station,dest))) if is_ordinary else None
+            result = segment(station,dest,line,fast,is_ordinary)
             if not result or arr<=dep or result[1]*3.6/(arr-dep)>(350 if number[:1] in emu_prefixes(first_days.get(trip,'')) else 200):
                 legs.append(None)
                 continue

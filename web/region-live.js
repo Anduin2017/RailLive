@@ -1,7 +1,10 @@
 'use strict';
 
 const regionLive = (() => {
-  const id='region-trains', layers=['region-count','region-label','region-heading','region-dot'];
+  const routingDebug = new URLSearchParams(location.search).get('debug') === 'routing';
+  const id='region-trains', layers=routingDebug
+    ? ['region-count','region-label','region-heading','region-debug-fallback','region-dot']
+    : ['region-count','region-label','region-heading','region-dot'];
   const status=document.querySelector('#region-status');
 
   let last='', focus, lastFocus, completeFrame, lastTrains=[];
@@ -80,13 +83,14 @@ const regionLive = (() => {
     spaceTime.reset();
 
     if (map?.getSource(id)) {
-      for (const layer of layers) map.removeLayer(layer);
+      for (const layer of layers) if (map.getLayer(layer)) map.removeLayer(layer);
       map.removeSource(id);
     }
     if (badges.size) syncBadges(new Map(),0);
     last='';
     completeFrame=null;
     lastTrains=[];
+    if (routingDebug && typeof window.updateRoutingDebugViewport === 'function') window.updateRoutingDebugViewport(null);
     if (typeof gpsLocate !== 'undefined') gpsLocate.onTrainsUpdated();
     status.hidden=!message;
     status.textContent=message;
@@ -94,7 +98,8 @@ const regionLive = (() => {
   const trainFilters={
     'region-heading':['==','parked',false],
     'region-label':['has','label'],
-    'region-dot':['any',['has','count'],['==','parked',true]]
+    'region-dot':['any',['has','count'],['==','parked',true]],
+    ...(routingDebug ? {'region-debug-fallback':['all',['==','fallback',true],['==','parked',false],['!has','count'],['!has','car']]} : {})
   };
   function visibleFilter(layer) {
     const base=trainFilters[layer];
@@ -106,27 +111,33 @@ const regionLive = (() => {
     const changed=focus?.selected!==value?.selected;
     focus=value;
     if (changed && map?.getSource(id)) {
-      for (const layer of Object.keys(trainFilters)) map.setFilter(layer,visibleFilter(layer));
+      for (const layer of Object.keys(trainFilters)) if (map.getLayer(layer)) map.setFilter(layer,visibleFilter(layer));
     }
   }
   function source() {
     if (map.getSource(id)) return map.getSource(id);
     map.addSource(id,{type:'geojson',data:empty()});
     const before='trip-stop';
-    map.addLayer({id:layers[3],type:'circle',source:id,filter:visibleFilter(layers[3]),paint:{
+    map.addLayer({id:'region-dot',type:'circle',source:id,filter:visibleFilter('region-dot'),paint:{
       'circle-radius':['case',['has','count'],13,5],
       'circle-color':['case',['has','count'],'#17574e',trainClassStyle()],
       'circle-stroke-width':1.5,'circle-stroke-color':'#ffffff'}},before);
     const text={'text-font':['Noto Sans Regular'],'text-size':12};
-    map.addLayer({id:layers[0],type:'symbol',source:id,filter:['has','count'],layout:{
+    map.addLayer({id:'region-count',type:'symbol',source:id,filter:['has','count'],layout:{
       ...text,'text-field':['to-string',['get','count']],'text-allow-overlap':true},paint:{'text-color':'#ffffff'}},before);
-    map.addLayer({id:layers[2],type:'symbol',source:id,filter:visibleFilter(layers[2]),layout:{
+    if (routingDebug) {
+      map.addLayer({id:'region-debug-fallback',type:'circle',source:id,filter:visibleFilter('region-debug-fallback'),paint:{
+        'circle-radius':11,'circle-color':'#ff00cc','circle-opacity':0.28,
+        'circle-stroke-width':2.5,'circle-stroke-color':'#ff00cc'}},before);
+    }
+    map.addLayer({id:'region-heading',type:'symbol',source:id,filter:visibleFilter('region-heading'),layout:{
       'icon-image':trainClassStyle(true),'icon-allow-overlap':true,'icon-ignore-placement':true,
       'icon-rotate':['get','bearing'],'icon-rotation-alignment':'map'},paint:{
       'icon-opacity':['coalesce',['get','opacity'],1]}},before);
-    map.addLayer({id:layers[1],type:'symbol',source:id,minzoom:8,filter:visibleFilter(layers[1]),layout:{
+    map.addLayer({id:'region-label',type:'symbol',source:id,minzoom:8,filter:visibleFilter('region-label'),layout:{
       ...text,'symbol-sort-key':['case',['get','priority'],0,1],'text-field':['get','label'],...liveTrainLabelPlacement,'text-max-width':24,'text-padding':2
-    },paint:{'text-color':'#17343a','text-halo-color':'white','text-halo-width':1.6,'text-opacity':['coalesce',['get','opacity'],1]}},map.getLayer('selected-train-caption') ? 'selected-train-caption' : stationSymbols.nameLayers[0]);
+    },paint:{'text-color':routingDebug ? ['case',['==',['get','fallback'],true],'#c0009a','#17343a'] : '#17343a',
+      'text-halo-color':'white','text-halo-width':1.6,'text-opacity':['coalesce',['get','opacity'],1]}},map.getLayer('selected-train-caption') ? 'selected-train-caption' : stationSymbols.nameLayers[0]);
     return map.getSource(id);
   }
 
@@ -176,6 +187,7 @@ const regionLive = (() => {
     return {
       feature:{type:'Feature',geometry:{type:'Point',coordinates:coordinate},
         properties:{id:run.id,number:run.number,prefix:run.number[0],day:run.day,parked,bearing,opacity,speedKmh,label:runLabel(run,t),
+          fallback:!run.osmRouted,singleTrack:Boolean(run.osmRouted && !run.directedTrack),
           priority:Boolean(focus?.edges?.has(edgeKey(x,y,u,v)))}},
       at,
       coord
@@ -270,6 +282,7 @@ const regionLive = (() => {
       const opacity=stationFadeOpacity(sec,run.start,run.end);
       const head={type:'Feature',geometry:{type:'Point',coordinates:coord},properties:{
         id:run.id,day:run.day,number:run.number,prefix:run.number[0],parked:false,priority:false,bearing,opacity,
+        fallback:!run.osmRouted,singleTrack:Boolean(run.osmRouted && !run.directedTrack),
         speedKmh:Number.isFinite(pose.speed) ? pose.speed : null,
         label:trainLabel(run.number,run.next,run.destination)}};
       features.push(head);
@@ -296,8 +309,18 @@ const regionLive = (() => {
     lastTrains=features.map(f=>({
       id:f.properties.id,day:f.properties.day,number:f.properties.number,prefix:f.properties.prefix,
       coord:f.geometry.coordinates,bearing:f.properties.bearing,parked:Boolean(f.properties.parked),
+      fallback:Boolean(f.properties.fallback),singleTrack:Boolean(f.properties.singleTrack),
       speedKmh:f.properties.speedKmh ?? null,label:f.properties.label
     }));
+    if (routingDebug && typeof window.updateRoutingDebugViewport === 'function') {
+      const moving=features.filter(f=>!f.properties.parked);
+      const fb=moving.filter(f=>f.properties.fallback);
+      const single=moving.filter(f=>f.properties.singleTrack);
+      window.updateRoutingDebugViewport({
+        total:moving.length,fallback:fb.length,single:single.length,
+        sampleNumbers:fb.slice(0,5).map(f=>f.properties.number)
+      });
+    }
     if (typeof gpsLocate !== 'undefined') gpsLocate.onTrainsUpdated();
     if (entry.complete) completeFrame={view,time};
     const cycleNote=entry.extended ? ' \u00b7 \u6309\u5feb\u7167\u672b\u671f\u56fe\u5b9a\u5468\u671f\u63a8\u6f14' : '';
