@@ -175,6 +175,7 @@ def station_scales(db, original, graph):
 
 def make_catalog(database_path, original, facts, mapped_names, rail_type, graph):
     index = database_path.with_name("region.sqlite")
+    osm_routes = database_path.with_name("osm-routes.sqlite")
 
     @lru_cache(maxsize=3)
     def summaries(kind, snapshot):
@@ -187,6 +188,14 @@ def make_catalog(database_path, original, facts, mapped_names, rail_type, graph)
                         if regional.execute("SELECT 1 FROM sqlite_master WHERE name='trip_metrics'").fetchone():
                             metrics = {trip: (km, peak, seq) for trip, km, peak, seq in regional.execute(
                                 "SELECT trip,distance_km,peak_kmh,peak_seq FROM trip_metrics")}
+                if osm_routes.is_file():
+                    with closing(sqlite3.connect(f"{osm_routes.as_uri()}?mode=ro", uri=True)) as routed:
+                        enabled = routed.execute("SELECT enabled FROM meta").fetchone()
+                        if enabled and enabled[0] and routed.execute(
+                                "SELECT 1 FROM sqlite_master WHERE name='trip_metrics'").fetchone():
+                            for trip, km, peak, seq in routed.execute(
+                                    "SELECT trip,distance_km,peak_kmh,peak_seq FROM trip_metrics"):
+                                metrics[trip] = (km, peak, seq)
                 rows = train_rows(db, metrics)
             elif kind == "lines":
                 rows = line_rows(db, original, facts, mapped_names, rail_type, graph)
@@ -212,8 +221,10 @@ def make_catalog(database_path, original, facts, mapped_names, rail_type, graph)
         multi = param("multi") == "1"
         snapshot = database_path.stat()
         stats_snapshot = index.stat() if kind == "trains" and index.is_file() else None
+        osm_snapshot = osm_routes.stat() if kind == "trains" and osm_routes.is_file() else None
         rows = summaries(kind, (snapshot.st_ino, snapshot.st_mtime_ns, snapshot.st_size,
-                                (stats_snapshot.st_ino, stats_snapshot.st_mtime_ns) if stats_snapshot else None))
+                                (stats_snapshot.st_ino, stats_snapshot.st_mtime_ns) if stats_snapshot else None,
+                                (osm_snapshot.st_ino, osm_snapshot.st_mtime_ns) if osm_snapshot else None))
 
         def names(row):
             return tuple(name.casefold() for name in (row["name"], *row.get("aliases", ())))

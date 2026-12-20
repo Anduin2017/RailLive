@@ -484,17 +484,50 @@ class Handler(SimpleHTTPRequestHandler):
             result["snapshot"] = json.loads(db.execute("SELECT json FROM metadata").fetchone()[0])["feed_version"]
             result["dates"] = [record[0] for record in db.execute(
                 "SELECT date FROM dates WHERE service=? AND kind=1 ORDER BY date", (row["service"],))]
-            shape = db.execute("SELECT path FROM shapes JOIN trips ON trips.shape=shapes.id WHERE trips.id=?",
+            shape = db.execute("SELECT shapes.id, path FROM shapes JOIN trips ON trips.shape=shapes.id WHERE trips.id=?",
                                (trip,)).fetchone()
+            def attach_stop_distances(rec):
+                from line_live import indexed_profile
+                _, _, anchors = indexed_profile(trip)
+                if len(anchors) == len(rec["stops"]) and any(a is not None for a in anchors):
+                    rec["stopDistances"] = anchors
             if not shape:
                 from train_relations import inferred_route
                 recovered = inferred_route(trip)
                 if recovered:
-                    result["geometry"], result["inferredLegs"] = recovered
+                    from osm_route_tracks import load_shape_route
+                    routed = load_shape_route("inferred:" + trip)
+                    if routed:
+                        _, coords, spans, legs, directed, osm_routed = routed
+                        result["geometry"] = coords
+                        result["inferredLegs"] = legs if legs is not None else recovered[1]
+                        result["trackSpans"] = spans
+                        if directed:
+                            result["directedTrack"] = True
+                        if osm_routed:
+                            result["osmRouted"] = True
+                        attach_stop_distances(result)
+                    else:
+                        result["geometry"], result["inferredLegs"] = recovered
                     result["motionLines"] = motion_lines(db, trip)
                     return result
             result["motionLines"] = motion_lines(db, trip) if shape else []
-            result["geometry"] = json.loads(gzip.decompress(shape[0])) if shape else None
+            if shape:
+                from osm_route_tracks import load_shape_route
+                routed = load_shape_route(shape[0])
+                if routed:
+                    _, coords, spans, _, directed, osm_routed = routed
+                    result["geometry"] = coords
+                    result["trackSpans"] = spans
+                    if directed:
+                        result["directedTrack"] = True
+                    if osm_routed:
+                        result["osmRouted"] = True
+                    attach_stop_distances(result)
+                else:
+                    result["geometry"] = json.loads(gzip.decompress(shape[1]))
+            else:
+                result["geometry"] = None
             return result
         if path.startswith("/api/station-calendar/"):
             # Station details already resolve map IDs and aliases to the timetable stop ID.

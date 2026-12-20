@@ -9,8 +9,8 @@ PUBLIC_MAP = (
     'sprite.png', 'sprite.json', 'sprite@2x.png', 'sprite@2x.json', 'station-symbols',
 )
 DATA = (
-    'trains.sqlite', 'relations.sqlite', 'region.sqlite', 'line-facts.json',
-    'cnrail-graph.json.gz', 'cnrail-lines.json', 'cnrail-audit.json',
+    'trains.sqlite', 'relations.sqlite', 'region.sqlite', 'osm-routes.sqlite',
+    'line-facts.json', 'cnrail-graph.json.gz', 'cnrail-lines.json', 'cnrail-audit.json',
     'GTFS-LICENSE.txt',
 )
 MAP = (*PUBLIC_MAP, 'coverage.json', 'rail-selection.json', 'rail-tracks.json.gz')

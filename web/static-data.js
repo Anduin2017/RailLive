@@ -36,8 +36,64 @@ window.staticRailData = (() => {
     const manifest = await cached('manifest', loadManifest);
     return manifest[name] ? (await table(name))[id] : undefined;
   }
+  function decodeVlqList(encoded) {
+    const out = [];
+    let i = 0;
+    while (i < encoded.length) {
+      let result = 0, shift = 0, b;
+      do {
+        b = encoded.charCodeAt(i++) - 63;
+        result |= (b & 0x1f) << shift;
+        shift += 5;
+      } while (b >= 0x20);
+      out.push((result & 1) ? ~(result >> 1) : (result >> 1));
+    }
+    return out;
+  }
+  function decodePolyline6(encoded) {
+    const deltas = decodeVlqList(encoded);
+    const coords = [];
+    let x = 0, y = 0;
+    for (let i = 0; i < deltas.length; i += 2) {
+      x += deltas[i];
+      y += deltas[i + 1];
+      coords.push([x / 1e6, y / 1e6]);
+    }
+    return coords;
+  }
+  function decodePathPolyline6(encoded) {
+    const deltas = decodeVlqList(encoded);
+    const path = [];
+    let d = 0, x = 0, y = 0;
+    for (let i = 0; i < deltas.length; i += 3) {
+      d += deltas[i];
+      x += deltas[i + 1];
+      y += deltas[i + 2];
+      path.push([d / 100, x / 1e6, y / 1e6]);
+    }
+    return path;
+  }
   async function detail(kind, id) {
-    return object(await lookup(kind, id));
+    const value = await object(await lookup(kind, id));
+    if (kind === 'trip' && value) {
+      if (value.geometryPolyline6) {
+        value.geometry = decodePolyline6(value.geometryPolyline6);
+        delete value.geometryPolyline6;
+      }
+      if (value.motionLineNames) {
+        const axes = await table('motion-lines');
+        value.motionLines = value.motionLineNames.map(name => axes[name]).filter(Boolean);
+        delete value.motionLineNames;
+      }
+    } else if (kind === 'display' && Array.isArray(value)) {
+      for (const leg of value) {
+        if (leg?.pathPolyline6) {
+          leg.path = decodePathPolyline6(leg.pathPolyline6);
+          delete leg.pathPolyline6;
+        }
+      }
+    }
+    return value;
   }
   // Match the server's stable ordering (Unicode code points, never locale collation).
   function compare(a, b) {

@@ -18,6 +18,7 @@ import time
 
 from departure_paths import geographic
 from line_live import departure_anchors, indexed_profile, label_stops
+from osm_route_tracks import OSM_ROUTES, flags_for_range, load_display_route, load_shape_route
 from region_live import INDEX, DAY, WINDOW, board_windows, slice_window, station_locations, timetable, shape_path, unpack
 
 ROOT = Path(__file__).resolve().parent
@@ -60,8 +61,8 @@ class Compiler:
             x,y=coords[j]
             # Use a geographic landmark to cut identical stretches consistently
             # even when different trips enter the stretch at different offsets.
-            landmark=(round(x*1e5)*73856093 ^ round(y*1e5)*19349663) % 17 == 0
-            if not landmark and j-i<64 and j<len(coords)-1:
+            landmark=(round(x*1e5)*73856093 ^ round(y*1e5)*19349663) % 29 == 0
+            if not landmark and j-i<96 and j<len(coords)-1:
                 continue
             base = distances[i]
             block = tuple((round((d-base)*100),round(p[0]*1e7),round(p[1]*1e7))
@@ -137,9 +138,11 @@ def build(output,step,bounds):
     @lru_cache(maxsize=1)
     def version():
         h=hashlib.sha256()
-        inputs = ('data/relations.sqlite','data/trains.sqlite','data/cnrail-graph.json.gz',
+        inputs = ['data/relations.sqlite','data/trains.sqlite','data/cnrail-graph.json.gz',
                   'space_tiles.py','region_live.py','line_live.py','departure_paths.py',
-                  'railway_graph.py','train_relations.py')
+                  'railway_graph.py','train_relations.py','osm_route_tracks.py']
+        if OSM_ROUTES.is_file():
+            inputs.append('data/osm-routes.sqlite')
         for f in (INDEX, *(ROOT/name for name in inputs)):
             with f.open('rb') as stream: h.update(hashlib.file_digest(stream,'sha256').digest())
         h.update(encode([step,bounds]))
@@ -153,8 +156,12 @@ def build(output,step,bounds):
         from itertools import groupby
         @lru_cache(maxsize=32)
         def indexed_axis(shape):
+            routed=load_shape_route(shape)
+            if routed:
+                ds,coords,spans,*_=routed
+                return ds,coords,spans,compiler.axis(ds,coords)
             ds,coords=shape_path(shape)
-            return ds,coords,compiler.axis(ds,coords)
+            return ds,coords,None,compiler.axis(ds,coords)
         for trip,rows in groupby(source.execute(sql),lambda row:row[0]):
             num,service,shape,stops=runs[trip]
             axis=None
@@ -165,9 +172,11 @@ def build(output,step,bounds):
                     axis=indexed_axis(shape)
                     curve,times,anchors=indexed_profile(trip)
                     places={dep:locations[code] for code,_,dep in stops}
-                ds,coords,blocks=axis
+                ds,coords,spans,blocks=axis
                 t=bucket+offset*DAY
                 samples,first,last=slice_window(curve,times,ds,coords,t)
+                valid_at=[at for _,at in samples if at is not None]
+                flags=flags_for_range(spans,min(valid_at),max(valid_at)) if spans and valid_at else 0
                 ends,refs_all=blocks
                 first=max(0,bisect_right(ds,ds[first]-90000)-1)
                 refs=refs_all[bisect_right(ends,first):bisect_left(ends,last-1)+1]
@@ -175,29 +184,42 @@ def build(output,step,bounds):
                 for dep in deps: dep.extend(places[dep[0]])
                 labels=label_stops(stops,names,t,t+WINDOW)
                 calls=[[names[c],a,b,c,*locations[c]] for c,a,b in stops[1:-1] if a<t+WINDOW and b>t and b>a]
-                compiler.row(cells,t,[0,trip,offset,samples,refs,deps,labels['arrivals'],calls],refs)
+                rec=[0,trip,offset,samples,refs,deps,labels['arrivals'],calls]
+                if flags: rec.append(flags)
+                compiler.row(cells,t,rec,refs)
 
         sql="""SELECT w.trip,w.seq,w.bucket,w.offset,w.west,w.south,w.east,w.north
                  FROM display_windows w ORDER BY w.trip,w.seq,w.offset,w.bucket"""
         for (trip,seq),rows in groupby(source.execute(sql),lambda r:r[:2]):
             blocks=None
+            spans=None
             for _,_,bucket,offset,w,s,e,n in rows:
                 cells=list(compiler.cells((w,s,e,n)))
                 if not cells: continue
                 if blocks is None:
                     dep,arr,kind,blob=source.execute('SELECT start,end,kind,path FROM display_legs WHERE trip=? AND seq=?',(trip,seq)).fetchone()
-                    path=unpack(blob)
+                    routed_disp=load_display_route(trip,seq)
+                    if routed_disp:
+                        path,spans,_,_=routed_disp
+                    else:
+                        path=unpack(blob)
+                        spans=None
                     ds=[p[0] for p in path]
                     blocks=compiler.axis(ds,[p[1:] for p in path])
                 t=bucket+offset*DAY
                 length=ds[-1]
                 ramp=min(60,(arr-dep)/4)
-                first=max(0,bisect_right(ds,max(0,(t-dep-ramp)/(arr-dep))*length)-1)
-                last=min(len(path),bisect_left(ds,min(1,(t+WINDOW-dep+ramp)/(arr-dep))*length)+2)
+                lo_d=max(0,(t-dep-ramp)/(arr-dep))*length
+                hi_d=min(1,(t+WINDOW-dep+ramp)/(arr-dep))*length
+                first=max(0,bisect_right(ds,lo_d)-1)
+                last=min(len(path),bisect_left(ds,hi_d)+2)
                 ends,refs_all=blocks
                 first=max(0,bisect_left(ds,ds[min(first,last-2)]-90000)-1)
                 refs=refs_all[bisect_right(ends,first):bisect_left(ends,last-1)+1]
-                compiler.row(cells,t,[1,trip,offset,seq,dep,arr,kind,length,refs,names[runs[trip][3][seq+1][0]]],refs)
+                flags=flags_for_range(spans,lo_d,hi_d) if spans else 0
+                rec=[1,trip,offset,seq,dep,arr,kind,length,refs,names[runs[trip][3][seq+1][0]]]
+                if flags: rec.append(flags)
+                compiler.row(cells,t,rec,refs)
 
         for trip,(_,_,_,stops) in runs.items():
             for seq,c,visible,end,kind in board_windows(stops):

@@ -27,7 +27,7 @@ SOURCE_FILES = (
 STAGES = (
     'import_gtfs', 'index_rail_map', 'build_cnrail', 'audit_cnrail',
     'build_basemap_tiles', 'build_osm_rail_tiles', 'build_relations', 'region_live',
-    'station_symbols', 'space_tiles', 'audit_live',
+    'osm_route_tracks', 'station_symbols', 'space_tiles', 'audit_live',
 )
 OPTIONAL_SUPPLEMENT_TABLES = frozenset({'train_numbers.txt'})
 
@@ -150,6 +150,7 @@ def build(source, snapshot, site):
             PYTHONHASHSEED='0',
             PYTHONUNBUFFERED='1',
             RAILLIVE_OSM_CACHE_DIR=os.environ.get('RAILLIVE_OSM_CACHE_DIR', str(ROOT / 'inputs/cache')),
+            RAILLIVE_OSM_ROUTE_CACHE_DIR=os.environ.get('RAILLIVE_OSM_ROUTE_CACHE_DIR', str(ROOT / 'inputs/osm-routes-cache')),
         )
         for stage in STAGES:
             print(f'Rebuilding {stage}', flush=True)

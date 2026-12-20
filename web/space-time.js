@@ -309,9 +309,13 @@ const spaceTime = (() => {
             const at=peerDistance(row[3],sec);
             if(at==null || at<path[0][0] || at>path.at(-1)[0])continue;
           }
-          runs.push({...run,curve:row[3],path,departures:row[5],arrivals:row[6],stops:row[7]});
+          const flags=row[8]||0;
+          runs.push({...run,curve:row[3],path,departures:row[5],arrivals:row[6],stops:row[7],
+            directedTrack:Boolean(flags&1),osmRouted:Boolean(flags&2)});
         } else if(type===1) {
-          const leg={...run,seq:row[3],start:row[4],end:row[5],kind:row[6],length:row[7],path,next:row[9]};
+          const flags=row[10]||0;
+          const leg={...run,seq:row[3],start:row[4],end:row[5],kind:row[6],length:row[7],path,next:row[9],
+            directedTrack:Boolean(flags&1),osmRouted:Boolean(flags&2)};
           if(fallback) {
             const pose=displayMotion(leg,sec);
             if(!pose || pose.at<leg.path[0][0] || pose.at>leg.path.at(-1)[0])continue;
