@@ -1,5 +1,6 @@
 """Compile a complete static railway site from a prepared snapshot."""
 import argparse
+import hashlib
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing
 import json
@@ -110,7 +111,8 @@ def copy_assets(snapshot, site):
         flush=True,
     )
     html = site / 'index.html'
-    html.write_text(html.read_text().replace('<!-- static-data -->', '<script defer src="./static-data.js"></script>'))
+    static_ver = hashlib.sha256((site / 'static-data.js').read_bytes()).hexdigest()[:10]
+    html.write_text(html.read_text().replace('<!-- static-data -->', f'<script defer src="./static-data.js?v={static_ver}"></script>'))
 
 
 if __name__ == '__main__':
