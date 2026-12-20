@@ -41,7 +41,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: inputs/osm-routes-cache
-          key: osm-routes-${{ hashFiles('inputs/osm-rail.json', 'tools/snapshot/osm_route_tracks.py') }}-${{ vars.RAILLIVE_SNAPSHOT_SHA256 }}
+          key: osm-routes-${{ hashFiles('inputs/osm-rail.json', 'tools/snapshot/osm_route_tracks.py', 'backend/departure_paths.py', 'tools/snapshot/infer_routes.py') }}-${{ vars.RAILLIVE_SNAPSHOT_SHA256 }}
       - name: Prepare OSM railway compiler and source archive
         if: github.event_name != 'pull_request'
         shell: bash

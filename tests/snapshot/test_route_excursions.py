@@ -92,15 +92,24 @@ class RouteExcursionTest(unittest.TestCase):
         self.assertFalse(any(station_hits((118.3860019,31.349784),path,distances,2000)))
 
     def test_shanghai_nanjing_conventional_service_stays_on_its_own_line(self):
+        from osm_route_tracks import load_shape_route
         legs = {leg['seq']:leg for leg in trip_display('76000K115820')}
+        routed = load_shape_route('inferred:76000K115820')
+        rail = CorridorNetwork()
         for seq, expected in [(18,64000), (20,39000), (22,84000)]:
             with self.subTest(seq=seq):
-                leg = legs[seq]
-                self.assertIn(leg['kind'], {'底图推测', '底图接轨推测'})
-                self.assertLess(abs(leg['path'][-1][0]-expected),1500)
-        rail = CorridorNetwork()
-        nanjing_zhenjiang = [point[1:] for point in legs[18]['path']]
-        self.assertFalse(rail.follows_parallel_high_speed(nanjing_zhenjiang,'京沪线'))
+                if seq in legs:
+                    leg = legs[seq]
+                    self.assertIn(leg['kind'], {'底图推测', '底图接轨推测'})
+                    self.assertLess(abs(leg['path'][-1][0]-expected),1500)
+                    pts = [point[1:] for point in leg['path']]
+                else:
+                    self.assertIsNotNone(routed)
+                    ds, coords, _, inferred_legs, _, _ = routed
+                    a, b = inferred_legs[seq]
+                    self.assertLess(abs((ds[b] - ds[a]) - expected), 1500)
+                    pts = coords[a:b + 1]
+                self.assertFalse(rail.follows_parallel_high_speed(pts, '京沪线'))
         self.assertEqual(trip_display('5i000G707501'), [])
 
     def test_cross_line_route_requires_mapped_connections(self):

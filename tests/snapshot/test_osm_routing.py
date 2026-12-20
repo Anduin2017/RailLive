@@ -146,6 +146,92 @@ class OsmRoutingUnitTest(unittest.TestCase):
             self.assertFalse(res_d['ok'], res_d)
             self.assertIn(res_d['reason'], ('len_circuit_breaker', 'corridor_deviation', 'disconnected'))
 
+    def test_three_tier_classification_and_stop_injection(self):
+        high_speed = {'G1', 'T712_post', 'K7933_post', 'D301'}
+        ordinary = {'T18_pre', 'K5131_pre', 'Z16', 'N4', 'V101'}
+        self.assertEqual(ort.classify_train_tier('G1', 'G1', high_speed, ordinary, '20261102'), 'hsr_strict')
+        self.assertEqual(ort.classify_train_tier('T712_post', 'T712', high_speed, ordinary, '20261228'), 'hsr_strict')
+        self.assertEqual(ort.classify_train_tier('K7933_post', 'K7933', high_speed, ordinary, '20261228'), 'hsr_strict')
+        # Legacy pre-12/28 T and K must stay strictly in conv
+        self.assertEqual(ort.classify_train_tier('T18_pre', 'T18', high_speed, ordinary, '20261102'), 'conv')
+        self.assertEqual(ort.classify_train_tier('K5131_pre', 'K5131', high_speed, ordinary, '20261102'), 'conv')
+        # 160 km/h CR200J D/C (not in high_speed) and suburban S go to mixed_emu
+        self.assertEqual(ort.classify_train_tier('D1_cr200j', 'D1', high_speed, ordinary, '20261102'), 'mixed_emu')
+        self.assertEqual(ort.classify_train_tier('S201', 'S201', high_speed, ordinary, '20261102'), 'mixed_emu')
+
+        # Stop injection on sparse 20 km straight segment preserves exact length and cuts at midpoint stop
+        lon0, lat0 = 115.0, 38.0
+        m_lon = 111320.0 * math.cos(math.radians(lat0))
+        sparse = [(lon0, lat0), (lon0 + 20000.0 / m_lon, lat0)]
+        ds = ort.polyline_cum_m(sparse)
+        mid_stop = (lon0 + 10000.0 / m_lon, lat0 + 50.0 / 111320.0)
+        new_c, new_ds, cuts = ort.inject_stops_into_polyline(sparse, ds, [mid_stop])
+        self.assertEqual(len(cuts), 3)
+        self.assertAlmostEqual(new_ds[-1], ds[-1], places=2)
+        self.assertAlmostEqual(new_ds[cuts[1]], ds[-1] / 2.0, delta=10.0)
+
+    def test_pass2_hsr_fixes_parallel_conv_without_overcorrecting_old_stations(self):
+        with TemporaryDirectory() as tmp:
+            arc = Path(tmp) / 'parallel.ndjson.xz'
+            lat = 36.75
+            m_lon = 111320.0 * math.cos(math.radians(lat))
+            # Corridor 1 (15 km): HSR bows 2.0 km north of old R line across 3 ways (like Jiaozji HSR vs Jiaozji R)
+            hsr_pts = [
+                (118.0 + (i * 1000.0) / m_lon, lat + (2000.0 * math.sin(math.pi * i / 15.0)) / 111320.0)
+                for i in range(16)
+            ]
+            conv_pts = [(118.0 + (i * 1000.0) / m_lon, lat) for i in range(16)]
+            # Corridor 2 (15 km, separate lat): old station only connected by R; parallel HSR 1.8 km north doesn't touch goal
+            lat2 = 23.15
+            m_lon2 = 111320.0 * math.cos(math.radians(lat2))
+            old_r = [(113.3 + (i * 1000.0) / m_lon2, lat2) for i in range(16)]
+            bypass_hsr = [(113.3 + (i * 1000.0) / m_lon2, lat2 + 1800.0 / 111320.0) for i in range(16)]
+            # Corridor 3 (15 km): mixed Qinshen line (京哈线 HSR) with old R 6 km away
+            lat3 = 40.50
+            m_lon3 = 111320.0 * math.cos(math.radians(lat3))
+            qinshen = [(120.0 + (i * 1000.0) / m_lon3, lat3) for i in range(16)]
+            old_far_r = [
+                (120.0 + (i * 1000.0) / m_lon3, lat3 + (6000.0 * math.sin(math.pi * i / 15.0)) / 111320.0)
+                for i in range(16)
+            ]
+
+            _write_synthetic_archive(arc, [
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '胶济客专线', 'speed': 250}, hsr_pts[:6]),
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '胶济客专线', 'speed': 250}, hsr_pts[5:11]),
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '胶济客专线', 'speed': 250}, hsr_pts[10:]),
+                ('rail', {'type': 'R', 'service': 'main', 'name': '胶济线', 'speed': 120}, conv_pts[:6]),
+                ('rail', {'type': 'R', 'service': 'main', 'name': '胶济线', 'speed': 120}, conv_pts[5:11]),
+                ('rail', {'type': 'R', 'service': 'main', 'name': '胶济线', 'speed': 120}, conv_pts[10:]),
+                ('rail', {'type': 'R', 'service': 'main', 'name': '广深线', 'speed': 160}, old_r),
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '京港高速线', 'speed': 350}, bypass_hsr),
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '京哈线', 'speed': 200}, qinshen[:6]),
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '京哈线', 'speed': 200}, qinshen[5:11]),
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '京哈线', 'speed': 200}, qinshen[10:]),
+                ('rail', {'type': 'R', 'service': 'main', 'name': '沈山线', 'speed': 120}, old_far_r[:6]),
+                ('rail', {'type': 'R', 'service': 'main', 'name': '沈山线', 'speed': 120}, old_far_r[5:11]),
+                ('rail', {'type': 'R', 'service': 'main', 'name': '沈山线', 'speed': 120}, old_far_r[10:]),
+            ])
+            graph = ort.OsmRailGraph(arc)
+
+            # Dirty GTFS sitting on old 胶济线 must be recovered onto 胶济客专线 via Pass 2A!
+            res_fix = graph.match_corridor(conv_pts, train_class='hsr_strict', source_kind='gtfs')
+            self.assertTrue(res_fix['ok'], res_fix)
+            self.assertEqual(res_fix['passUsed'], 2)
+            self.assertGreater(res_fix['hsrM'], 14000.0)
+            self.assertEqual(res_fix['convM'], 0.0)
+
+            # Legitimate old-station G train on 广深线 (parallel bypass HSR doesn't serve station) must KEEP 广深线!
+            res_old = graph.match_corridor(old_r, train_class='hsr_strict', source_kind='gtfs')
+            self.assertTrue(res_old['ok'], res_old)
+            self.assertEqual(res_old['passUsed'], 1)
+            self.assertGreater(res_old['convM'], 14000.0)
+
+            # Conventional train legitimately on 京哈线 (Qinshen mixed corridor) must NOT be yanked onto far 沈山线!
+            res_qs = graph.match_corridor(qinshen, train_class='conv', source_kind='gtfs')
+            self.assertTrue(res_qs['ok'], res_qs)
+            self.assertEqual(res_qs['passUsed'], 1)
+            self.assertGreater(res_qs['hsrM'], 14000.0)
+
     def test_snapshot_osm_routing_coverage_and_invariants(self):
         db_path = ROOT / 'build/app/data/osm-routes.sqlite'
         if not db_path.is_file():
@@ -154,9 +240,20 @@ class OsmRoutingUnitTest(unittest.TestCase):
             enabled = db.execute('SELECT enabled FROM meta').fetchone()[0]
             self.assertEqual(enabled, 1)
             summary = json.loads(db.execute('SELECT json FROM summary').fetchone()[0])
-            self.assertGreaterEqual(summary['osmRoutedKmPct'], 80.0, summary)
-            self.assertGreaterEqual(summary['directedKmPct'], 60.0, summary)
+            self.assertEqual(summary.get('algoVersion'), ort.ALGO_VERSION)
+            self.assertGreaterEqual(summary['osmRoutedKmPct'], 85.0, summary)
+            self.assertGreaterEqual(summary['directedKmPct'], 65.0, summary)
             self.assertGreater(summary['singleTrackOsmKm'], 0.0, summary)
+            # True-denominator check: osm + fallback must equal totalKm
+            self.assertAlmostEqual(
+                summary['osmRoutedKm'] + summary['fallbackKm'],
+                summary['totalKm'],
+                delta=5.0,
+                msg=summary,
+            )
+            # Cross-class mis-routing gates must stay tightly bounded nationwide
+            self.assertLess(summary['hsrStrictOnConvNearHsrKm'] / max(1.0, summary['totalKm']), 0.005, summary)
+            self.assertLess(summary['convOnHsrNearConvKm'] / max(1.0, summary['totalKm']), 0.015, summary)
             single_shapes = db.execute(
                 'SELECT count(*) FROM shape_routes WHERE osm_routed=1 AND directed=0'
             ).fetchone()[0]

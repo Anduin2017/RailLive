@@ -20,6 +20,37 @@ let panelVersion = 0;
 const defaultPageTitle = document.title;
 const pageBrandSuffix = ' · 中国铁路实况';
 const shareQueryKeys = ['train', 'trip', 'date', 'station', 'line', 'q'];
+const routingDebug = new URLSearchParams(location.search).get('debug') === 'routing';
+const routingDebugPill = document.querySelector('#routing-debug-pill');
+let debugViewportStats = null;
+let debugTripStats = null;
+
+function renderRoutingDebugBanner() {
+  if (!routingDebug || !routingDebugPill) return;
+  routingDebugPill.hidden = false;
+  routingDebugPill.replaceChildren();
+  const legend = el('div', null, routingDebugPill, 'debug-legend');
+  el('span', 'OSM双线', legend, 'debug-swatch sw-double');
+  el('span', 'OSM单线', legend, 'debug-swatch sw-single');
+  el('span', '回退(flags=0)', legend, 'debug-swatch sw-fallback');
+  if (debugViewportStats) {
+    const {total, fallback, single, sampleNumbers} = debugViewportStats;
+    const sampleText = sampleNumbers?.length ? `（${sampleNumbers.join('、')}${fallback > sampleNumbers.length ? ' 等' : ''}）` : '';
+    el('div', `视野实况：共 ${total} 趟 · 回退 ${fallback} 趟${sampleText} · 单线 ${single} 趟`, routingDebugPill);
+  } else {
+    el('div', '视野实况：放大地图至 z≥5.5 查看区域回退标记', routingDebugPill);
+  }
+  if (debugTripStats) {
+    const {label, totalKm, osmPct, singleKm, fallbackKm, fallbackSpans} = debugTripStats;
+    el('div', `${label}：全长 ${totalKm.toFixed(1)} km · OSM ${osmPct.toFixed(1)}% · 单线 ${singleKm.toFixed(1)} km · 回退 ${fallbackKm.toFixed(1)} km（${fallbackSpans} 段）`, routingDebugPill);
+  }
+}
+
+window.updateRoutingDebugViewport = stats => {
+  debugViewportStats = stats;
+  renderRoutingDebugBanner();
+};
+if (routingDebug) renderRoutingDebugBanner();
 
 function hasSelectionParam(params) {
   return ['trip', 'train', 'station', 'line', 'q'].some(key => params.get(key)?.trim());
@@ -817,11 +848,67 @@ function setRoute(trip, focusView = followView.trip) {
       ? toMapCoordinates(trip.matchedPath.path.point(trip.matchedPath.stops[index].at))
       : stop.mapPosition || (hasPosition(stop) && toMapCoordinates([stop.lon, stop.lat]))})).filter(stop => stop.position);
   route = {type: 'FeatureCollection', features: []};
-  function addLine(coordinates,estimated) {
-    if (coordinates.length>=2) route.features.push({type:'Feature',properties:{estimated},
-      geometry:{type:'LineString',coordinates}});
+  function addLine(coordinates,estimated,debugState=null) {
+    if (coordinates.length>=2) {
+      const properties = debugState ? {estimated, debugState} : {estimated};
+      route.features.push({type:'Feature',properties,geometry:{type:'LineString',coordinates}});
+    }
   }
-  if (trip.displayLegs?.length || trip.inferredLegs) {
+  debugTripStats = null;
+  if (routingDebug) {
+    let totalM = 0, osmM = 0, singleM = 0, fallbackM = 0, fallbackSpans = 0;
+    const spanState = flags => !(flags & 2) ? 'fallback' : (flags & 1) ? 'double' : 'single';
+    const recordLen = (lenM, state) => {
+      totalM += lenM;
+      if (state === 'fallback') { fallbackM += lenM; fallbackSpans += 1; }
+      else { osmM += lenM; if (state === 'single') singleM += lenM; }
+    };
+    const polyDistM = pts => {
+      let s = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const dx = (pts[i][0] - pts[i - 1][0]) * Math.cos((pts[i][1] + pts[i - 1][1]) * Math.PI / 360) * 111320;
+        const dy = (pts[i][1] - pts[i - 1][1]) * 111320;
+        s += Math.hypot(dx, dy);
+      }
+      return s;
+    };
+    const rawGeom = trip.geometry || [];
+    const spans = trip.trackSpans || [];
+    if (rawGeom.length >= 2 && spans.length) {
+      for (const sp of spans) {
+        const i0 = Math.max(0, sp[0]), i1 = Math.min(rawGeom.length - 1, sp[1]);
+        if (i1 <= i0) continue;
+        const slice = rawGeom.slice(i0, i1 + 1);
+        const state = spanState(sp[4] || 0);
+        const lenM = Math.max(0, (sp[3] ?? 0) - (sp[2] ?? 0)) || polyDistM(slice);
+        recordLen(lenM, state);
+        addLine(slice.map(toMapCoordinates), state === 'fallback', state);
+      }
+    } else if (rawGeom.length >= 2) {
+      const state = trip.osmRouted ? (trip.directedTrack ? 'double' : 'single') : 'fallback';
+      recordLen(polyDistM(rawGeom), state);
+      addLine(rawGeom.map(toMapCoordinates), state === 'fallback', state);
+    }
+    for (const leg of trip.displayLegs || []) {
+      if (!leg.path || leg.path.length < 2) continue;
+      const state = leg.osmRouted ? (leg.directedTrack ? 'double' : 'single') : 'fallback';
+      const lenM = Math.max(0, leg.path.at(-1)[0] - leg.path[0][0]);
+      recordLen(lenM, state);
+      addLine(leg.path.map(([,x,y])=>toMapCoordinates([x,y])), true, state);
+    }
+    if (totalM > 0) {
+      debugTripStats = {
+        label: formatTrainNumbers(trip),
+        totalKm: totalM / 1000,
+        osmPct: (100 * osmM) / totalM,
+        singleKm: singleM / 1000,
+        fallbackKm: fallbackM / 1000,
+        fallbackSpans
+      };
+      trip._debugSummary = debugTripStats;
+    }
+    renderRoutingDebugBanner();
+  } else if (trip.displayLegs?.length || trip.inferredLegs) {
     const overrides=new Map((trip.displayLegs || []).map(leg=>[leg.seq,leg]));
     for (let seq=0;seq<trip.stops.length-1;seq++) {
       const leg=overrides.get(seq);
@@ -988,6 +1075,10 @@ function showTrip(id, serviceDate, liveLine=false, focusView=followView.trip) {
     if (trip.inferredLegs || trip.displayLegs.length) el('small','轨迹可能和实际不符，仅供参考。',panel,'meta');
     trip.matchedPath = matchTrainPath(trip);
     setRoute(trip, focusView);
+    if (routingDebug && trip._debugSummary) {
+      const s = trip._debugSummary;
+      el('p', `路由诊断：OSM ${s.osmPct.toFixed(1)}% · 单线 ${s.singleKm.toFixed(1)} km · 回退 ${s.fallbackKm.toFixed(1)} km（${s.fallbackSpans} 段）`, panel, 'routing-debug-summary');
+    }
     liveTimeline.attachTrip(trip, el('div', null, panel), serviceDate);
     const duration = tripDuration(trip.stops);
     if (duration) {
@@ -1017,6 +1108,8 @@ const railOrange = '#bf510b';
 const selectionColor = ['case', ['has', 'railway'], railOrange, '#7643b5'];
 
 function setLineRoute(line, points) {
+  debugTripStats = null;
+  renderRoutingDebugBanner();
   const features = (line.tracks || []).map(coordinates => ({type:'Feature',
     properties:{railway:true, estimated:false}, geometry:{type:'LineString',coordinates}}));
   if (line.supplement) features.push({type:'Feature', properties:{railway:true, estimated:true},
@@ -1533,6 +1626,8 @@ function clearMapSelection(resetShare = true) {
   panel.replaceChildren();
   liveTimeline.detachTrip();
   clearStationHighlight();
+  debugTripStats = null;
+  renderRoutingDebugBanner();
   route = {type: 'FeatureCollection', features: []};
   refreshRoute();
   liveTimeline.refreshPausedMap();
@@ -1543,6 +1638,11 @@ function ensureSelectedTrainSource() {
   const existing=map.getSource('selected-train');
   if (existing) return existing;
   map.addSource('selected-train',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+  if (routingDebug) {
+    map.addLayer({id:'selected-train-debug-fallback',type:'circle',source:'selected-train',
+      filter:['all',['==','fallback',true],['==','parked',false],['!has','car']],
+      paint:{'circle-radius':14,'circle-color':'#ff00cc','circle-opacity':0.3,'circle-stroke-width':3,'circle-stroke-color':'#ff00cc'}},'trip-stop-name');
+  }
   // Station ink paints over the train only where their pixels actually meet.
   map.addLayer({id:'selected-train-heading',type:'symbol',source:'selected-train',
     filter:['==','parked',false],layout:{
@@ -1751,11 +1851,19 @@ async function start() {
     document.body.dataset.mapReady = 'true';
     map.addSource('selected-route', {type: 'geojson', data: route});
     map.addLayer({id: 'trip-line', type: 'line', source: 'selected-route',
-      filter: ['all', ['==', '$type', 'LineString'], ['==', 'estimated', false]],
+      filter: ['all', ['==', '$type', 'LineString'], ['==', 'estimated', false], ['!has', 'debugState']],
       paint: {'line-color': selectionColor, 'line-width': ['case',['has','railway'],6,4]}});
     map.addLayer({id: 'trip-estimate', type: 'line', source: 'selected-route',
-      filter: ['all', ['==', '$type', 'LineString'], ['==', 'estimated', true]],
+      filter: ['all', ['==', '$type', 'LineString'], ['==', 'estimated', true], ['!has', 'debugState']],
       paint: {'line-color': selectionColor, 'line-width': 3, 'line-dasharray': [2, 2]}});
+    if (routingDebug) {
+      map.addLayer({id: 'trip-debug-osm', type: 'line', source: 'selected-route',
+        filter: ['all', ['==', '$type', 'LineString'], ['in', 'debugState', 'double', 'single']],
+        paint: {'line-color': ['case', ['==', ['get', 'debugState'], 'single'], '#f59e0b', '#06b6d4'], 'line-width': 4}});
+      map.addLayer({id: 'trip-debug-fallback', type: 'line', source: 'selected-route',
+        filter: ['all', ['==', '$type', 'LineString'], ['==', 'debugState', 'fallback']],
+        paint: {'line-color': '#ff00cc', 'line-width': 5.5, 'line-dasharray': [2, 1.5]}});
+    }
     map.addLayer({id: 'trip-stop', type: 'circle', source: 'selected-route',
       filter: ['==', '$type', 'Point'],
       paint: {'circle-color': selectionColor, 'circle-radius': 4, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1}});

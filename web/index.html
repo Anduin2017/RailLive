@@ -75,27 +75,28 @@
   }
   </script>
   <link rel="stylesheet" href="./vendor/mapbox-gl.css">
-  <link rel="stylesheet" href="./app.css?v=gps1">
+  <link rel="stylesheet" href="./app.css?v=routing-debug1">
   <link rel="stylesheet" href="./catalog.css?v=metric-help1">
   <!-- static-data -->
   <script defer src="./vendor/mapbox-gl.js"></script>
   <script defer src="./station-stats.js?v=hourly-terms1"></script>
   <script defer src="./train-motion.js?v=osm-route1"></script>
-  <script defer src="./train-panel.js?v=osm-route1"></script>
+  <script defer src="./train-panel.js?v=routing-debug1"></script>
   <script defer src="./space-time.js?v=osm-route1"></script>
-  <script defer src="./region-live.js?v=motion-polish1"></script>
+  <script defer src="./region-live.js?v=routing-debug1"></script>
   <script defer src="./live.js?v=gps1"></script>
   <script defer src="./station-board.js?v=calendar-cycle1"></script>
   <script defer src="./station-symbols.js?v=calendar-cycle1"></script>
   <script defer src="./openrailwaymap.js?v=pan1"></script>
   <script defer src="./gps-locate.js?v=gps1"></script>
-  <script defer src="./app.js?v=motion-polish1"></script>
+  <script defer src="./app.js?v=routing-debug1"></script>
   <script defer src="./catalog.js?v=dec28-classes1"></script>
 </head>
 <body>
   <div id="map" aria-label="铁路地图"></div>
   <div id="gps-status" class="gps-status" role="status" aria-live="polite" hidden></div>
   <div id="gps-train-pill" class="gps-train-pill" role="region" aria-label="附近同向列车" hidden></div>
+  <div id="routing-debug-pill" class="routing-debug-pill" role="status" hidden></div>
   <div class="basemap-control">
     <div class="basemap-switcher" role="group" aria-label="地图视图">
       <button id="rail-basemap" type="button" aria-pressed="true" aria-controls="rail-basemap-options" disabled>铁路</button>
