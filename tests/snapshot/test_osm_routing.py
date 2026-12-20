@@ -232,6 +232,60 @@ class OsmRoutingUnitTest(unittest.TestCase):
             self.assertEqual(res_qs['passUsed'], 1)
             self.assertGreater(res_qs['hsrM'], 14000.0)
 
+    def test_strip_endpoint_hooks_outermost_only_and_recovers_conv_on_hsr(self):
+        lat = 31.30
+        m_lon = 111320.0 * math.cos(math.radians(lat))
+        # Synthetic station-pin hooks (60 m backwards head hook + 200 m perpendicular tail hook)
+        base = [(120.60 + (i * 1000.0) / m_lon, lat) for i in range(16)]
+        hooked = [
+            (base[0][0] + 60.0 / m_lon, lat + 8.0 / 111320.0),  # goes west from pin to base[0]
+            *base,
+            (base[-1][0] - 20.0 / m_lon, lat - 200.0 / 111320.0),  # perpendicular tail pin
+        ]
+        stripped, hs, ts = ort.strip_endpoint_hooks(hooked)
+        self.assertTrue(hs and ts)
+        self.assertEqual(len(stripped), len(base))
+        self.assertAlmostEqual(ort.chord_bearing_from_start(stripped, 300.0), 90.0, delta=2.0)
+        self.assertAlmostEqual(ort.chord_bearing_to_end(stripped, 300.0), 90.0, delta=2.0)
+
+        # Genuine gentle station exit curve (600 m radius, ~14 deg per 150 m chord) must NOT be stripped
+        curve = []
+        r = 600.0
+        for i in range(10):
+            theta = i * (150.0 / r)
+            curve.append((120.60 + (r * math.sin(theta)) / m_lon, lat + (r * (1.0 - math.cos(theta))) / 111320.0))
+        kept, hs2, ts2 = ort.strip_endpoint_hooks(curve)
+        self.assertFalse(hs2 or ts2)
+        self.assertEqual(len(kept), len(curve))
+
+        # 2-point leg must never be reduced below 2 points
+        two = [base[0], base[-1]]
+        kept2, hs3, ts3 = ort.strip_endpoint_hooks(two)
+        self.assertFalse(hs3 or ts3)
+        self.assertEqual(len(kept2), 2)
+
+        # End-to-end: conventional display leg sitting on HSR with backwards pin hooks must recover onto parallel R
+        with TemporaryDirectory() as tmp:
+            arc = Path(tmp) / 'hook_conv.ndjson.xz'
+            hsr_pts = list(base)
+            conv_pts = [
+                (120.60 + (i * 1000.0) / m_lon, lat - (1400.0 * math.sin(math.pi * i / 15.0)) / 111320.0)
+                for i in range(16)
+            ]
+            _write_synthetic_archive(arc, [
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '沪昆高速线', 'speed': 350}, hsr_pts[:6]),
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '沪昆高速线', 'speed': 350}, hsr_pts[5:11]),
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '沪昆高速线', 'speed': 350}, hsr_pts[10:]),
+                ('rail', {'type': 'R', 'service': 'main', 'name': '沪昆线', 'speed': 160}, conv_pts[:6]),
+                ('rail', {'type': 'R', 'service': 'main', 'name': '沪昆线', 'speed': 160}, conv_pts[5:11]),
+                ('rail', {'type': 'R', 'service': 'main', 'name': '沪昆线', 'speed': 160}, conv_pts[10:]),
+            ])
+            graph = ort.OsmRailGraph(arc)
+            res = graph.match_corridor(hooked, train_class='conv', source_kind='display', duration_s=600.0)
+            self.assertTrue(res['ok'], res)
+            self.assertEqual(res['hsrM'], 0.0)
+            self.assertGreater(res['convM'], 14000.0)
+
     def test_snapshot_osm_routing_coverage_and_invariants(self):
         db_path = ROOT / 'build/app/data/osm-routes.sqlite'
         if not db_path.is_file():
@@ -258,6 +312,29 @@ class OsmRoutingUnitTest(unittest.TestCase):
                 'SELECT count(*) FROM shape_routes WHERE osm_routed=1 AND directed=0'
             ).fetchone()[0]
             self.assertGreater(single_shapes, 0)
+            # Regression: Z178 (Suzhou->Shanghai Songjiang->Jiaxing) must route on OSM conventional
+            # double-track and stay > 1,000 m clear of Shanghai Hongqiao (121.3189, 31.1942).
+            for seq in (24, 25):
+                row = db.execute(
+                    'SELECT track, directed, osm_routed FROM display_routes WHERE trip=? AND seq=?',
+                    ('0h0000Z1780J', seq),
+                ).fetchone()
+                self.assertIsNotNone(row, f'Missing Z178 display_routes seq={seq}')
+                track_blob, directed, osm_routed = row
+                self.assertEqual(osm_routed, 1, f'Z178 seq={seq} fell back')
+                self.assertEqual(directed, 1, f'Z178 seq={seq} not directed double-track')
+                _, coords = ort.unpack_track_arrays(track_blob)
+                min_hq = min(ort.dist_m(x, y, 121.3189, 31.1942) for x, y in coords)
+                self.assertGreater(min_hq, 1000.0, f'Z178 seq={seq} passed {min_hq:.0f}m from Shanghai Hongqiao')
+            # Regression: G1246 (shape-456, incl. 387.5 km Shenyang->Shanhaiguan leg) must be 100% OSM-routed
+            g1246_row = db.execute(
+                'SELECT spans, osm_routed FROM shape_routes WHERE shape=?',
+                ('shape-456',),
+            ).fetchone()
+            self.assertIsNotNone(g1246_row)
+            g1246_spans = ort.unpack_json_raw(g1246_row[0])
+            self.assertEqual(g1246_row[1], 1)
+            self.assertFalse(any(sp[4] == 0 for sp in g1246_spans), f'G1246 still has fallback spans: {g1246_spans}')
 
 
 if __name__ == '__main__':

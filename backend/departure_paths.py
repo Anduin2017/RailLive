@@ -790,7 +790,33 @@ def save_fallbacks(out,runs,locations,calendar):
                             if alt_kind=='路网推测' and cumulative(alt_path)[-1]*3.6<=(arr-dep)*220:
                                 kind,path=alt_kind,alt_path
                     elif kind=='站间示意':
-                        kind,path=network.route(start,end)
+                        # Prefer pure-conventional basemap tracks/corridors before borrowing
+                        # unfiltered shapes (which include HSR corridors passing pure-HSR hubs
+                        # like Shanghai Hongqiao, Guangzhou South, or Nanjing South).
+                        full_kind,full_path=network.route(start,end)
+                        if full_kind=='路网推测':
+                            lines=tuple(sorted(tiles.visits[s].keys() & tiles.visits[n].keys()))
+                            tile_kind,tile_path=tiles.route(s,n,start,end,True,prefer_hsr=False)
+                            alt_kind,alt_path=corridors.station_route(s,n,start,end,False,lines)
+                            cruise=max(1,(arr-dep)-min(60,(arr-dep)/4))
+                            full_len=cumulative(full_path)[-1]
+                            alt_ds=cumulative(alt_path) if alt_path else None
+                            tile_ds=cumulative(tile_path) if tile_kind=='底图推测' else None
+                            if (tile_ds
+                                    and corridors.conventional_coverage(tile_path)>=0.70
+                                    and tile_ds[-1]*3.6<=200*cruise
+                                    and early_station_pass(tile_path,tile_ds,end) is None
+                                    and (alt_ds is None or tile_ds[-1]<=alt_ds[-1]*1.12+3000)
+                                    and tile_ds[-1]<=full_len*1.35+15000):
+                                kind,path=tile_kind,tile_path
+                            elif (alt_ds
+                                    and corridors.conventional_coverage(alt_path)>=0.70
+                                    and alt_ds[-1]*3.6<=200*cruise
+                                    and early_station_pass(alt_path,alt_ds,end) is None
+                                    and alt_ds[-1]<=full_len*1.35+15000):
+                                kind,path=alt_kind,alt_path
+                            else:
+                                kind,path=full_kind,full_path
                 else:
                     kind,path=network.route(start,end)
                 if kind=='路网推测':
