@@ -47,7 +47,7 @@ EARTH_M = math.pi * 6371008.8 / 180.0
 
 FLAG_DIRECTED = 1
 FLAG_OSM_ROUTED = 2
-ALGO_VERSION = 'v2-stop-to-stop-tier3'
+ALGO_VERSION = 'v2.1-endpoint-hook-fix'
 
 # Known corridors where conventional Z/N/V passenger trains genuinely share
 # HSR-tagged passenger infrastructure (e.g., Qinshen passenger line, Hainan Ring).
@@ -259,26 +259,86 @@ def decode_microdeg(d: Sequence[int]) -> List[Tuple[int, int]]:
     return pts
 
 
-def chord_bearing_from_start(coords: Sequence[Tuple[float, float]], target_m: float = 25.0) -> float:
+def chord_bearing_from_start(coords: Sequence[Tuple[float, float]], target_m: float = 300.0) -> float:
     x0, y0 = coords[0]
     acc = 0.0
     for i in range(1, len(coords)):
+        px, py = coords[i - 1]
         x1, y1 = coords[i]
-        acc += dist_m(coords[i - 1][0], coords[i - 1][1], x1, y1)
-        if acc >= target_m or i == len(coords) - 1:
+        seg = dist_m(px, py, x1, y1)
+        if acc + seg >= target_m and seg > 1e-6:
+            frac = max(0.0, min(1.0, (target_m - acc) / seg))
+            tx = px + frac * (x1 - px)
+            ty = py + frac * (y1 - py)
+            if dist_m(x0, y0, tx, ty) >= 1.0:
+                return bearing_deg(x0, y0, tx, ty)
+        acc += seg
+        if i == len(coords) - 1 and dist_m(x0, y0, x1, y1) >= 0.1:
             return bearing_deg(x0, y0, x1, y1)
     return 0.0
 
 
-def chord_bearing_to_end(coords: Sequence[Tuple[float, float]], target_m: float = 25.0) -> float:
+def chord_bearing_to_end(coords: Sequence[Tuple[float, float]], target_m: float = 300.0) -> float:
     xn, yn = coords[-1]
     acc = 0.0
     for i in range(len(coords) - 2, -1, -1):
         x0, y0 = coords[i]
-        acc += dist_m(x0, y0, coords[i + 1][0], coords[i + 1][1])
-        if acc >= target_m or i == 0:
+        nx, ny = coords[i + 1]
+        seg = dist_m(x0, y0, nx, ny)
+        if acc + seg >= target_m and seg > 1e-6:
+            frac = max(0.0, min(1.0, (target_m - acc) / seg))
+            tx = nx + frac * (x0 - nx)
+            ty = ny + frac * (y0 - ny)
+            if dist_m(tx, ty, xn, yn) >= 1.0:
+                return bearing_deg(tx, ty, xn, yn)
+        acc += seg
+        if i == 0 and dist_m(x0, y0, xn, yn) >= 0.1:
             return bearing_deg(x0, y0, xn, yn)
     return 0.0
+
+
+def strip_endpoint_hooks(
+    coords: Sequence[Tuple[float, float]],
+    max_hook_m: float = 800.0,
+    min_hook_angle_deg: float = 45.0,
+) -> Tuple[List[Tuple[float, float]], bool, bool]:
+    """Strip at most ONE outermost synthetic station-pin hook at start and/or end.
+
+    `departure_paths.py` and `infer_routes.py` prepend/append the station marker pin
+    (`[station_pin, first_track_node, ..., last_track_node, station_pin]`), which can
+    create a 4-450 m perpendicular or backwards stub that poisons departure/arrival
+    bearing estimation. Strictly inspects ONLY the outermost single vertex at each end
+    (and only when `len(pts) >= 3`) so genuine station exit curves are never eaten.
+    """
+    pts: List[Tuple[float, float]] = []
+    for p in coords:
+        if not pts or dist_m(pts[-1][0], pts[-1][1], p[0], p[1]) >= 0.5:
+            pts.append((float(p[0]), float(p[1])))
+    if len(pts) < 3:
+        return (list(coords) if len(pts) < 2 else pts), False, False
+
+    head_stripped = False
+    d_head = dist_m(pts[0][0], pts[0][1], pts[1][0], pts[1][1])
+    if d_head <= max_hook_m:
+        b_head = bearing_deg(pts[0][0], pts[0][1], pts[1][0], pts[1][1])
+        macro_out = chord_bearing_from_start(pts[1:], target_m=300.0)
+        ang_head = angle_diff(b_head, macro_out)
+        if ang_head > min_hook_angle_deg or (d_head <= 25.0 and ang_head > 25.0):
+            pts = pts[1:]
+            head_stripped = True
+
+    tail_stripped = False
+    if len(pts) >= 3:
+        d_tail = dist_m(pts[-2][0], pts[-2][1], pts[-1][0], pts[-1][1])
+        if d_tail <= max_hook_m:
+            b_tail = bearing_deg(pts[-2][0], pts[-2][1], pts[-1][0], pts[-1][1])
+            macro_in = chord_bearing_to_end(pts[:-1], target_m=300.0)
+            ang_tail = angle_diff(macro_in, b_tail)
+            if ang_tail > min_hook_angle_deg or (d_tail <= 25.0 and ang_tail > 25.0):
+                pts = pts[:-1]
+                tail_stripped = True
+
+    return pts, head_stripped, tail_stripped
 
 
 def is_fast_train_number(number: str, first_day: str = '') -> bool:
@@ -946,21 +1006,32 @@ class OsmRailGraph:
         if gtfs_len < 50.0:
             return {'ok': False, 'reason': 'tiny_leg'}
 
-        # Strip short (<160 m) sharp (>55 deg) GTFS station dog-legs from the reference corridor
-        clean_ref: List[Tuple[float, float]] = [gtfs_coords[0]]
-        for i in range(1, len(gtfs_coords) - 1):
+        orig_start = (float(gtfs_coords[0][0]), float(gtfs_coords[0][1]))
+        orig_end = (float(gtfs_coords[-1][0]), float(gtfs_coords[-1][1]))
+        hook_free, head_stripped, tail_stripped = strip_endpoint_hooks(gtfs_coords)
+
+        # Strip short (<160 m) sharp (>55 deg) interior GTFS station dog-legs from the reference corridor
+        clean_ref: List[Tuple[float, float]] = [hook_free[0]]
+        for i in range(1, len(hook_free) - 1):
             prev = clean_ref[-1]
-            cur = gtfs_coords[i]
-            nxt = gtfs_coords[i + 1]
+            cur = hook_free[i]
+            nxt = hook_free[i + 1]
             d1 = dist_m(prev[0], prev[1], cur[0], cur[1])
             d2 = dist_m(cur[0], cur[1], nxt[0], nxt[1])
             ang = angle_diff(bearing_deg(prev[0], prev[1], cur[0], cur[1]), bearing_deg(cur[0], cur[1], nxt[0], nxt[1]))
             if ang > 55.0 and min(d1, d2) < 160.0:
                 continue
             clean_ref.append(cur)
-        clean_ref.append(gtfs_coords[-1])
+        clean_ref.append(hook_free[-1])
         if len(clean_ref) < 2:
-            clean_ref = [gtfs_coords[0], gtfs_coords[-1]]
+            clean_ref = [hook_free[0], hook_free[-1]]
+
+        clean_len = polyline_length_m(clean_ref)
+        if clean_len < 30.0:
+            return {'ok': False, 'reason': 'tiny_leg'}
+        macro_target = min(300.0, max(25.0, clean_len * 0.25))
+        start_brg = chord_bearing_from_start(clean_ref, target_m=macro_target)
+        end_brg = chord_bearing_to_end(clean_ref, target_m=macro_target)
 
         ref_samples: List[Tuple[float, float, float, float]] = []
         acc = 0.0
@@ -969,6 +1040,10 @@ class OsmRailGraph:
             if seg_l < 1.0:
                 continue
             brg = bearing_deg(a[0], a[1], b[0], b[1])
+            if seg_l < 180.0 and acc < 250.0 and angle_diff(brg, start_brg) > 45.0:
+                brg = start_brg
+            elif seg_l < 180.0 and (clean_len - (acc + seg_l)) < 250.0 and angle_diff(brg, end_brg) > 45.0:
+                brg = end_brg
             steps = max(1, int(math.ceil(seg_l / 100.0)))
             for k in range(steps):
                 f = k / steps
@@ -980,7 +1055,7 @@ class OsmRailGraph:
             clean_ref[-1][0],
             clean_ref[-1][1],
             acc,
-            bearing_deg(clean_ref[-2][0], clean_ref[-2][1], clean_ref[-1][0], clean_ref[-1][1]),
+            end_brg,
         ))
 
         REF_CELL = 0.012
@@ -1013,7 +1088,7 @@ class OsmRailGraph:
                     best_d = d
             return best_d
 
-        all_stops = list(stop_coords) + [clean_ref[0], clean_ref[-1]]
+        all_stops = list(stop_coords) + [orig_start, orig_end, clean_ref[0], clean_ref[-1]]
 
         def near_any_stop(lon: float, lat: float, rad: float = 1800.0) -> bool:
             for sx, sy in all_stops:
@@ -1021,10 +1096,26 @@ class OsmRailGraph:
                     return True
             return False
 
-        start_pt = clean_ref[0]
-        end_pt = clean_ref[-1]
-        start_brg = ref_samples[0][3]
-        end_brg = ref_samples[-1][3]
+        start_pt = orig_start if head_stripped else clean_ref[0]
+        end_pt = orig_end if tail_stripped else clean_ref[-1]
+
+        def endpoint_nearby_edges(
+            primary: Tuple[float, float],
+            secondary: Optional[Tuple[float, float]],
+            radius_m: float,
+        ) -> List[Tuple[float, float, int]]:
+            merged: Dict[int, Tuple[float, float]] = {}
+            for d, frac, eid in self.nearby_edges(primary[0], primary[1], radius_m):
+                if eid not in merged or d < merged[eid][0]:
+                    merged[eid] = (d, frac)
+            if secondary is not None:
+                for d, frac, eid in self.nearby_edges(secondary[0], secondary[1], radius_m):
+                    if eid not in merged or d < merged[eid][0]:
+                        merged[eid] = (d, frac)
+            return [(d, frac, eid) for eid, (d, frac) in merged.items()]
+
+        start_alt_pt = clean_ref[0] if head_stripped else None
+        end_alt_pt = clean_ref[-1] if tail_stripped else None
 
         def tier_rank(eid: int) -> int:
             rt = self.edges[eid].rail_type
@@ -1137,11 +1228,11 @@ class OsmRailGraph:
         def run_pass1() -> dict:
             ep_rad = 600.0 if gtfs_len >= 1000.0 else 400.0
             raw_starts = [
-                (d, frac, eid) for d, frac, eid in self.nearby_edges(start_pt[0], start_pt[1], ep_rad)
+                (d, frac, eid) for d, frac, eid in endpoint_nearby_edges(start_pt, start_alt_pt, ep_rad)
                 if angle_diff(self.edges[eid].out_bearing, start_brg) <= 80.0
             ]
             raw_goals = [
-                (d, frac, eid) for d, frac, eid in self.nearby_edges(end_pt[0], end_pt[1], ep_rad)
+                (d, frac, eid) for d, frac, eid in endpoint_nearby_edges(end_pt, end_alt_pt, ep_rad)
                 if angle_diff(self.edges[eid].in_bearing, end_brg) <= 80.0
             ]
             if not raw_starts or not raw_goals:
@@ -1158,16 +1249,18 @@ class OsmRailGraph:
             def edge_cost(eid: int) -> Optional[Tuple[float, float]]:
                 e = self.edges[eid]
                 if eid in goal_cands:
-                    cdist, cs, cbrg = corridor_info(e.coords[0][0], e.coords[0][1])
-                    d_end, s_end, b_end = corridor_info(end_pt[0], end_pt[1])
+                    cdist, cs, _ = corridor_info(e.coords[0][0], e.coords[0][1])
+                    d_end, s_end, _ = corridor_info(end_pt[0], end_pt[1])
                     if d_end < cdist:
-                        cdist, cs, cbrg = d_end, s_end, b_end
+                        cdist, cs = d_end, s_end
+                    cbrg = end_brg
                     e_brg = e.in_bearing
                 elif eid in start_cand_map:
-                    cdist, cs, cbrg = corridor_info(e.coords[-1][0], e.coords[-1][1])
-                    d_st, s_st, b_st = corridor_info(start_pt[0], start_pt[1])
+                    cdist, cs, _ = corridor_info(e.coords[-1][0], e.coords[-1][1])
+                    d_st, s_st, _ = corridor_info(start_pt[0], start_pt[1])
                     if d_st < cdist:
-                        cdist, cs, cbrg = d_st, s_st, b_st
+                        cdist, cs = d_st, s_st
+                    cbrg = start_brg
                     e_brg = e.out_bearing
                 else:
                     cdist, cs, cbrg = corridor_info(e.mid_lon, e.mid_lat)
@@ -1291,6 +1384,33 @@ class OsmRailGraph:
             seq.reverse()
             return build_path_result(seq, pass_used=1, check_corridor=True)
 
+        def has_wye_loop_recede(path_coords: Sequence[Tuple[float, float]], matched_len: float) -> bool:
+            """Detect reverse-departure / overshoot wye-triangle loops near endpoints."""
+            check_m = min(3500.0, matched_len * 0.25)
+            if check_m < 400.0 or len(path_coords) < 3:
+                return False
+            s_rad = math.radians(start_brg)
+            sx_u, sy_u = math.sin(s_rad), math.cos(s_rad)
+            acc_s = 0.0
+            for i in range(1, len(path_coords)):
+                acc_s += dist_m(path_coords[i - 1][0], path_coords[i - 1][1], path_coords[i][0], path_coords[i][1])
+                dx, dy = meters_xy(start_pt[0], start_pt[1], path_coords[i][0], path_coords[i][1])
+                if (dx * sx_u + dy * sy_u) < -800.0:
+                    return True
+                if acc_s >= check_m:
+                    break
+            e_rad = math.radians(end_brg)
+            ex_u, ey_u = math.sin(e_rad), math.cos(e_rad)
+            acc_e = 0.0
+            for i in range(len(path_coords) - 2, -1, -1):
+                acc_e += dist_m(path_coords[i][0], path_coords[i][1], path_coords[i + 1][0], path_coords[i + 1][1])
+                dx, dy = meters_xy(end_pt[0], end_pt[1], path_coords[i][0], path_coords[i][1])
+                if (dx * ex_u + dy * ey_u) > 800.0:
+                    return True
+                if acc_e >= check_m:
+                    break
+            return False
+
         def run_pass2_pure(
             allowed_types: frozenset,
             throat_type: Optional[str],
@@ -1298,6 +1418,7 @@ class OsmRailGraph:
             min_ratio: float,
             max_med_dev: float,
             max_speed_kmh: float,
+            relax_bearings: bool = False,
         ) -> dict:
             """Stop-anchored pure-subgraph A* (no corridor radius wall, strict station & physics guards).
 
@@ -1319,24 +1440,33 @@ class OsmRailGraph:
                 return False
 
             raw_starts = [
-                (d, frac, eid) for d, frac, eid in self.nearby_edges(start_pt[0], start_pt[1], 600.0)
+                (d, frac, eid) for d, frac, eid in endpoint_nearby_edges(start_pt, start_alt_pt, 600.0)
                 if edge_allowed_in_pass2(self.edges[eid])
-                and angle_diff(self.edges[eid].out_bearing, start_brg) <= 95.0
+                and (relax_bearings or angle_diff(self.edges[eid].out_bearing, start_brg) <= 95.0)
             ]
             raw_goals = [
-                (d, frac, eid) for d, frac, eid in self.nearby_edges(end_pt[0], end_pt[1], 600.0)
+                (d, frac, eid) for d, frac, eid in endpoint_nearby_edges(end_pt, end_alt_pt, 600.0)
                 if edge_allowed_in_pass2(self.edges[eid])
-                and angle_diff(self.edges[eid].in_bearing, end_brg) <= 95.0
+                and (relax_bearings or angle_diff(self.edges[eid].in_bearing, end_brg) <= 95.0)
             ]
             if not raw_starts or not raw_goals:
                 return {'ok': False, 'reason': 'no_pure_endpoints'}
 
-            raw_starts.sort(key=lambda item: (tier_rank(item[2]), item[0]))
-            raw_goals.sort(key=lambda item: (tier_rank(item[2]), item[0]))
+            raw_starts.sort(key=lambda item: (
+                tier_rank(item[2]),
+                0 if angle_diff(self.edges[item[2]].out_bearing, start_brg) <= 95.0 else 1,
+                item[0],
+            ))
+            raw_goals.sort(key=lambda item: (
+                tier_rank(item[2]),
+                0 if angle_diff(self.edges[item[2]].in_bearing, end_brg) <= 95.0 else 1,
+                item[0],
+            ))
             start_cands = raw_starts[:96]
             goal_cands = {eid: (d, frac) for d, frac, eid in raw_goals[:120]}
 
-            cost_cap = gtfs_len * max_ratio * 1.35 + 6000.0
+            eff_max_ratio = min(max_ratio, 1.15) if relax_bearings else max_ratio
+            cost_cap = gtfs_len * eff_max_ratio * 1.35 + 6000.0
             best_cost: Dict[int, float] = {}
             parent: Dict[int, Optional[int]] = {}
             heap: List[Tuple[float, float, int]] = []
@@ -1370,11 +1500,12 @@ class OsmRailGraph:
 
             for d, frac, eid in start_cands:
                 w = pure_edge_cost(eid)
-                init_c = d * 1.0 + w * max(0.05, 1.0 - frac)
+                ee = self.edges[eid]
+                rev_pen = 600.0 if (relax_bearings and angle_diff(ee.out_bearing, start_brg) > 95.0) else 0.0
+                init_c = d * 1.0 + rev_pen + w * max(0.05, 1.0 - frac)
                 if init_c < best_cost.get(eid, 1e18):
                     best_cost[eid] = init_c
                     parent[eid] = None
-                    ee = self.edges[eid]
                     h = 0.92 * dist_m(ee.coords[-1][0], ee.coords[-1][1], end_pt[0], end_pt[1])
                     heapq.heappush(heap, (init_c + h, init_c, eid))
 
@@ -1394,7 +1525,8 @@ class OsmRailGraph:
                 if eid in goal_cands:
                     gd, gfrac = goal_cands[eid]
                     tail_save = pure_edge_cost(eid) * (1.0 - gfrac)
-                    tot = c - tail_save + gd * 1.0
+                    g_rev_pen = 600.0 if (relax_bearings and angle_diff(self.edges[eid].in_bearing, end_brg) > 95.0) else 0.0
+                    tot = c - tail_save + gd * 1.0 + g_rev_pen
                     if tot < goal_best:
                         goal_best = tot
                         goal_eid = eid
@@ -1426,13 +1558,23 @@ class OsmRailGraph:
             if not res['ok']:
                 return res
             ratio = res['matchedLen'] / max(1.0, gtfs_len)
-            if not (min_ratio <= ratio <= max_ratio):
+            if not (min_ratio <= ratio <= eff_max_ratio):
                 return {'ok': False, 'reason': 'pass2_len_guard'}
             if res['medDev'] > max_med_dev:
                 return {'ok': False, 'reason': 'pass2_corridor_guard'}
             if duration_s > 60.0 and (res['matchedLen'] * 3.6 / duration_s) > max_speed_kmh:
                 return {'ok': False, 'reason': 'pass2_speed_guard'}
+            if relax_bearings and has_wye_loop_recede(res['coords'], res['matchedLen']):
+                return {'ok': False, 'reason': 'pass2_wye_loop_guard'}
+            if relax_bearings:
+                res['relaxedBearings'] = True
             return res
+
+        def run_pass2_with_relax(*args, **kwargs) -> dict:
+            res_strict = run_pass2_pure(*args, relax_bearings=False, **kwargs)
+            if res_strict['ok'] or res_strict.get('reason') not in ('disconnected_pure', 'no_pure_endpoints'):
+                return res_strict
+            return run_pass2_pure(*args, relax_bearings=True, **kwargs)
 
         res1 = run_pass1()
 
@@ -1446,7 +1588,7 @@ class OsmRailGraph:
             elif res1.get('reason') in ('disconnected', 'no_endpoints', 'corridor_deviation'):
                 need_p2_hsr = True
             if need_p2_hsr:
-                res2 = run_pass2_pure(
+                res2 = run_pass2_with_relax(
                     frozenset(('HSR', 'YARD', 'RR', 'R2')),
                     throat_type='R',
                     max_ratio=1.08,
@@ -1474,16 +1616,16 @@ class OsmRailGraph:
                         if source_kind == 'gtfs' and res1['medDev'] <= 80.0 and res1['p90Dev'] <= 160.0:
                             tight_gtfs_hsr = True
             elif res1.get('reason') in ('disconnected', 'no_endpoints', 'corridor_deviation'):
-                # Only trigger pure-conv retry on failure if an HSR corridor sits nearby
+                # Trigger pure-conv retry on failure if an HSR corridor sits nearby OR Pass 1 failed on inferred/display leg
                 mid_pt = clean_ref[len(clean_ref) // 2]
-                if self.has_rail_type_near(mid_pt[0], mid_pt[1], ('HSR',), 1200.0):
+                if source_kind in ('display', 'inferred') or self.has_rail_type_near(mid_pt[0], mid_pt[1], ('HSR',), 1200.0):
                     need_p2_conv = True
             if need_p2_conv and not protected_mixed:
                 # Guardrail 2: For tight original-GTFS tracks (e.g. Lanxin Urumqi-Hami or Qinshen),
                 # only accept a parallel conventional track within 2.5 km (never yank 15-45 km away).
                 # For inferred/display guesses, allow up to 12 km to recover parallel conventional lines.
                 med_cap = 2500.0 if tight_gtfs_hsr else 12000.0
-                res2 = run_pass2_pure(
+                res2 = run_pass2_with_relax(
                     frozenset(('R', 'YARD', 'RR', 'R2')),
                     throat_type='HSR',
                     max_ratio=1.28,
@@ -2082,6 +2224,7 @@ def build(
     chunk_fail_reasons: collections.Counter = collections.Counter()
     pass2_hsr_fixes = 0
     pass2_conv_fixes = 0
+    relaxed_bearing_fixes = 0
     rescue_split_fixes = 0
     total_km = 0.0
     osm_km = 0.0
@@ -2094,7 +2237,7 @@ def build(
     new_verts_total = 0
 
     def assemble(coords, ds, stop_coords, inferred_legs, planned_spans, tier):
-        nonlocal chunk_ok, pass2_hsr_fixes, pass2_conv_fixes, rescue_split_fixes
+        nonlocal chunk_ok, pass2_hsr_fixes, pass2_conv_fixes, relaxed_bearing_fixes, rescue_split_fixes
         nonlocal total_km, osm_km, directed_km, single_track_osm_km, fallback_km
         nonlocal hsr_on_conv_near_hsr_km, conv_on_hsr_near_conv_km, orig_verts_total, new_verts_total
         orig_verts_total += len(coords)
@@ -2164,6 +2307,8 @@ def build(
                             pass2_hsr_fixes += 1
                         elif tier == 'conv':
                             pass2_conv_fixes += 1
+                    if res.get('relaxedBearings'):
+                        relaxed_bearing_fixes += 1
                     if res.get('rescueSplit'):
                         rescue_split_fixes += 1
                     flg = res['flags']
@@ -2292,6 +2437,7 @@ def build(
             'chunkSuccessPct': round(100.0 * chunk_ok / max(1, total_chunks), 2),
             'pass2HsrFixes': pass2_hsr_fixes,
             'pass2ConvFixes': pass2_conv_fixes,
+            'relaxedBearingFixes': relaxed_bearing_fixes,
             'rescueSplitFixes': rescue_split_fixes,
             'fallbackReasons': dict(chunk_fail_reasons.most_common()),
             'reversalSplits': reversal_splits,
