@@ -12,7 +12,14 @@ from line_live import indexed_profile
 from corridor_paths import CorridorNetwork
 from region_live import trip_display
 from train_relations import timetable
-from shape_excursions import cumulative, repair_shapes, simplify_leg, station_hits
+from shape_excursions import (
+    cumulative,
+    find_hairpin_excursion,
+    prune_hairpin_excursions,
+    repair_shapes,
+    simplify_leg,
+    station_hits,
+)
 
 
 class RouteExcursionTest(unittest.TestCase):
@@ -154,3 +161,64 @@ class RouteExcursionTest(unittest.TestCase):
                 'SELECT trips.id,path FROM trips JOIN shapes ON shape=shapes.id')}
             self.assertEqual(paths['stopping'],list(map(list,coords)))
             self.assertEqual(paths['direct'],list(map(list,[a,fork,b])))
+
+    def test_hairpin_detector_catches_all_three_patterns_and_preserves_smooth_curves(self):
+        import math
+        lat = 38.05
+        m_lon = 111320.0 * math.cos(math.radians(lat))
+        m_lat = 111320.0
+
+        # 1) Asymmetric parallel mid-leg hairpin spike (like V866: 6.8 km south into
+        #    Shijiazhuang station, 6.2 km north back out on 200 m parallel track).
+        mid_spike = (
+            [(114.46 + (i * 500.0) / m_lon, lat) for i in range(7)]  # 3 km east
+            + [(114.46 + 3000.0 / m_lon, lat - (i * 500.0) / m_lat) for i in range(1, 14)]  # 6.5 km south
+            + [(114.46 + 3200.0 / m_lon, lat - 6500.0 / m_lat + (i * 500.0) / m_lat) for i in range(14)]  # 6.5 km north (200 m east)
+            + [(114.46 + (3200.0 + i * 500.0) / m_lon, lat) for i in range(1, 15)]  # 7 km east
+        )
+        hp = find_hairpin_excursion(mid_spike)
+        self.assertIsNotNone(hp)
+        self.assertEqual(hp['kind'], 'mid_spike')
+        self.assertGreaterEqual(hp['arm_m'], 5500.0)
+        cleaned, removed = prune_hairpin_excursions(mid_spike)
+        self.assertGreaterEqual(removed, 11000.0)
+        self.assertIsNone(find_hairpin_excursion(cleaned))
+        self.assertLess(cumulative(cleaned)[-1], 11500.0)
+
+        # 2) Start-station backtrack (like D7487 常平 -> 东莞东 3 km -> 常平 -> 东莞南).
+        start_bt = (
+            [(114.00 + (i * 500.0) / m_lon, lat) for i in range(7)]  # 3 km east
+            + [(114.00 + (3000.0 - i * 500.0) / m_lon, lat + 40.0 / m_lat) for i in range(1, 7)]  # back to start
+            + [(114.00, lat - (i * 500.0) / m_lat) for i in range(1, 15)]  # 7 km south to dest
+        )
+        hp_bt = find_hairpin_excursion(start_bt)
+        self.assertIsNotNone(hp_bt)
+        self.assertEqual(hp_bt['kind'], 'start_backtrack')
+        cleaned_bt, removed_bt = prune_hairpin_excursions(start_bt)
+        self.assertGreaterEqual(removed_bt, 5000.0)
+        self.assertIsNone(find_hairpin_excursion(cleaned_bt))
+        self.assertLess(cumulative(cleaned_bt)[-1], 8000.0)
+
+        # 3) End-station overshoot (like N182 商丘南 -> 曹县 + 2 km -> U-turn -> 曹县).
+        end_os = (
+            [(115.50 + (i * 500.0) / m_lon, lat) for i in range(15)]  # 7 km east, dest at 5 km
+            + [(115.50 + (7000.0 - i * 500.0) / m_lon, lat + 10.0 / m_lat) for i in range(1, 5)]  # 2 km west back to dest
+        )
+        hp_os = find_hairpin_excursion(end_os)
+        self.assertIsNotNone(hp_os)
+        self.assertEqual(hp_os['kind'], 'end_overshoot')
+        cleaned_os, removed_os = prune_hairpin_excursions(end_os)
+        self.assertGreaterEqual(removed_os, 3500.0)
+        self.assertIsNone(find_hairpin_excursion(cleaned_os))
+        self.assertLess(cumulative(cleaned_os)[-1], 5600.0)
+
+        # 4) Smooth mountain horseshoe curve (展线, R = 300 m, smooth 50 m chords): MUST NOT trigger!
+        r = 300.0
+        spiral = [(103.00 + (i * 100.0) / m_lon, lat) for i in range(21)]  # 2 km east
+        cx = 103.00 + 2000.0 / m_lon
+        cy = lat + r / m_lat
+        for step in range(1, 20):
+            theta = -math.pi / 2.0 + math.pi * (step / 20.0)
+            spiral.append((cx + (r * math.cos(theta)) / m_lon, cy + (r * math.sin(theta)) / m_lat))
+        spiral += [(103.00 + (2000.0 - i * 100.0) / m_lon, lat + (2.0 * r) / m_lat) for i in range(21)]
+        self.assertIsNone(find_hairpin_excursion(spiral))

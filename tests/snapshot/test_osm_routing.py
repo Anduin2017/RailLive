@@ -286,6 +286,33 @@ class OsmRoutingUnitTest(unittest.TestCase):
             self.assertEqual(res['hsrM'], 0.0)
             self.assertGreater(res['convM'], 14000.0)
 
+    def test_midleg_hairpin_is_pruned_and_routed_directly_through_osm_junction(self):
+        # Synthetic junction like Shijiazhuang North / Nanxiang: direct East-West line
+        # plus a 4 km dead-end spur branching south. A dirty upstream polyline that shoots
+        # 4 km down the spur and reverses 180 deg back out must be pruned & matched onto
+        # the direct East-West OSM mainline (never routed down the dead-end spur!).
+        with TemporaryDirectory() as tmp:
+            arc = Path(tmp) / 'junction.ndjson.xz'
+            lat = 31.30
+            m_lon = 111320.0 * math.cos(math.radians(lat))
+            m_lat = 111320.0
+            west_main = [(121.10 + (i * 500.0) / m_lon, lat) for i in range(11)]  # 0..5 km
+            east_main = [(121.10 + (5000.0 + i * 500.0) / m_lon, lat) for i in range(11)]  # 5..10 km
+            spur = [(121.10 + 5000.0 / m_lon, lat - (i * 500.0) / m_lat) for i in range(9)]  # 4 km south
+            _write_synthetic_archive(arc, [
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '京沪高速线', 'speed': 350}, west_main),
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '京沪高速线', 'speed': 350}, east_main),
+                ('rail', {'type': 'HSR', 'service': 'main', 'name': '南翔联络线', 'speed': 160}, spur),
+            ])
+            graph = ort.OsmRailGraph(arc)
+            dirty_ref = west_main + spur[1:] + list(reversed(spur[:-1])) + east_main[1:]
+            res = graph.match_corridor(dirty_ref, train_class='hsr_strict', source_kind='display', duration_s=300.0)
+            self.assertTrue(res['ok'], res)
+            self.assertAlmostEqual(res['matchedLen'], 10000.0, delta=300.0)
+            # Every routed point must stay on the direct East-West mainline (never enter the south spur)
+            min_lat = min(y for _, y in res['coords'])
+            self.assertGreater(min_lat, lat - 100.0 / m_lat)
+
     def test_snapshot_osm_routing_coverage_and_invariants(self):
         db_path = ROOT / 'build/app/data/osm-routes.sqlite'
         if not db_path.is_file():
@@ -335,6 +362,36 @@ class OsmRoutingUnitTest(unittest.TestCase):
             g1246_spans = ort.unpack_json_raw(g1246_row[0])
             self.assertEqual(g1246_row[1], 1)
             self.assertFalse(any(sp[4] == 0 for sp in g1246_spans), f'G1246 still has fallback spans: {g1246_spans}')
+            # Regression: flagship fake mid-leg hairpin U-turns must be eliminated & OSM-routed
+            backend_dir = ROOT / 'backend'
+            if str(backend_dir) not in sys.path:
+                sys.path.insert(0, str(backend_dir))
+            from shape_excursions import find_hairpin_excursion
+            hairpin_sentinels = [
+                ('270000V86600', 15, 45.0, 56.0),   # V866 石家庄北->晋州 (was 64.2 km w/ 6.5 km Shijiazhuang U-turn)
+                ('6l000D227905', 30, 72.0, 82.0),   # D2279 上海虹桥->苏州 (was 93.0 km w/ 8.0 km Nanxiang U-turn)
+                ('55000C307130', 5, 110.0, 130.0),  # C3071 杭州西->义乌 (was 177.9 km w/ 9.0 km Deqing U-turn)
+                ('65000D748702', 3, 16.0, 23.0),    # D7487 常平->东莞南 (was 31.4 km w/ 3.0 km Dongguandong backtrack)
+                ('58000G303901', 6, 100.0, 114.0),  # G3039 云霄->汕头 (was 119.5 km w/ 5.5 km Chaoshan U-turn)
+                ('5n0000Z1260K', 4, 335.0, 375.0),  # Z126 南昌->武昌 (was 488.7 km w/ 3.0 km Macheng detour)
+                ('410000D34200', 4, 125.0, 136.0),  # D342 石家庄北->保定 (was 144.1 km w/ 7.0 km Shijiazhuang U-turn)
+                ('620000N18200', 9, 45.0, 51.0),    # N182 商丘南->曹县 (was 52.9 km w/ 1.5 km Caoxian overshoot)
+                ('53000C315200', 0, 52.0, 62.0),    # C3152 阜阳西->利辛 (was 65.7 km w/ 2.5 km Fuyangxi backtrack)
+            ]
+            for tid, seq, lo_km, hi_km in hairpin_sentinels:
+                with self.subTest(trip=tid, seq=seq):
+                    row = db.execute(
+                        'SELECT track, directed, osm_routed FROM display_routes WHERE trip=? AND seq=?',
+                        (tid, seq),
+                    ).fetchone()
+                    self.assertIsNotNone(row, f'Missing display_routes ({tid}, {seq})')
+                    track_blob, directed, osm_routed = row
+                    self.assertEqual(osm_routed, 1, f'({tid}, {seq}) not OSM-routed')
+                    self.assertEqual(directed, 1, f'({tid}, {seq}) not directed double-track')
+                    _, coords = ort.unpack_track_arrays(track_blob)
+                    km = ort.polyline_length_m(coords) / 1000.0
+                    self.assertTrue(lo_km <= km <= hi_km, f'({tid}, {seq}) km={km:.1f} outside [{lo_km},{hi_km}]')
+                    self.assertIsNone(find_hairpin_excursion(coords), f'({tid}, {seq}) still has hairpin!')
 
 
 if __name__ == '__main__':
