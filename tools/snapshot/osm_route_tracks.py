@@ -47,7 +47,7 @@ EARTH_M = math.pi * 6371008.8 / 180.0
 
 FLAG_DIRECTED = 1
 FLAG_OSM_ROUTED = 2
-ALGO_VERSION = 'v2.1-endpoint-hook-fix'
+ALGO_VERSION = 'v2.2-hairpin-elimination'
 
 # Known corridors where conventional Z/N/V passenger trains genuinely share
 # HSR-tagged passenger infrastructure (e.g., Qinshen passenger line, Hainan Ring).
@@ -1026,6 +1026,28 @@ class OsmRailGraph:
         if len(clean_ref) < 2:
             clean_ref = [hook_free[0], hook_free[-1]]
 
+        # Strip any residual bogus mid-leg hairpin spike (e.g. from raw GTFS or inferred
+        # segments between consecutive stops) before building the reference corridor.
+        _prune_hairpins = None
+        try:
+            from shape_excursions import prune_hairpin_excursions as _prune_hairpins
+        except ImportError:
+            backend_dir = ROOT.parents[1] / 'backend'
+            if (backend_dir / 'shape_excursions.py').is_file():
+                if str(backend_dir) not in sys.path:
+                    sys.path.insert(0, str(backend_dir))
+                from shape_excursions import prune_hairpin_excursions as _prune_hairpins
+        hairpin_pruned = False
+        if _prune_hairpins is not None and len(clean_ref) >= 4:
+            # First prune macro >= 1 km spikes (up to 650 m wide parallel tracks), then
+            # strip shorter 250-1000 m sharp zigzags/kinks (e.g. tile joins or GTFS kinks).
+            pruned_ref, removed_macro = _prune_hairpins(clean_ref, min_arm_m=1000.0, max_sep_m=650.0)
+            pruned_ref, removed_micro = _prune_hairpins(pruned_ref, min_arm_m=250.0, max_sep_m=450.0)
+            if (removed_macro + removed_micro) >= 400.0 and len(pruned_ref) >= 2:
+                clean_ref = pruned_ref
+                gtfs_len = polyline_length_m(clean_ref)
+                hairpin_pruned = True
+
         clean_len = polyline_length_m(clean_ref)
         if clean_len < 30.0:
             return {'ok': False, 'reason': 'tiny_leg'}
@@ -1223,6 +1245,7 @@ class OsmRailGraph:
                 'mixedHsrM': mixed_hsr_m,
                 'rNearHsrM': r_near_hsr_m,
                 'hsrNearRM': hsr_near_r_m,
+                'hairpinPruned': hairpin_pruned,
             }
 
         def run_pass1() -> dict:
@@ -1585,13 +1608,14 @@ class OsmRailGraph:
                 conv_share = res1['convM'] / max(1.0, res1['matchedLen'])
                 if res1['convM'] >= 3000.0 or conv_share >= 0.15:
                     need_p2_hsr = True
-            elif res1.get('reason') in ('disconnected', 'no_endpoints', 'corridor_deviation'):
+            elif res1.get('reason') in ('disconnected', 'no_endpoints', 'corridor_deviation', 'len_circuit_breaker'):
                 need_p2_hsr = True
             if need_p2_hsr:
+                hsr_max_ratio = 1.15 if source_kind == 'display' else 1.08
                 res2 = run_pass2_with_relax(
                     frozenset(('HSR', 'YARD', 'RR', 'R2')),
                     throat_type='R',
-                    max_ratio=1.08,
+                    max_ratio=hsr_max_ratio,
                     min_ratio=0.80,
                     max_med_dev=8000.0,
                     max_speed_kmh=380.0,
@@ -1615,7 +1639,7 @@ class OsmRailGraph:
                         need_p2_conv = True
                         if source_kind == 'gtfs' and res1['medDev'] <= 80.0 and res1['p90Dev'] <= 160.0:
                             tight_gtfs_hsr = True
-            elif res1.get('reason') in ('disconnected', 'no_endpoints', 'corridor_deviation'):
+            elif res1.get('reason') in ('disconnected', 'no_endpoints', 'corridor_deviation', 'len_circuit_breaker'):
                 # Trigger pure-conv retry on failure if an HSR corridor sits nearby OR Pass 1 failed on inferred/display leg
                 mid_pt = clean_ref[len(clean_ref) // 2]
                 if source_kind in ('display', 'inferred') or self.has_rail_type_near(mid_pt[0], mid_pt[1], ('HSR',), 1200.0):
@@ -1636,6 +1660,21 @@ class OsmRailGraph:
                 if res2['ok'] and (res2['matchedLen'] - res2['hsrM']) >= 0.70 * res2['matchedLen']:
                     if not res1['ok'] or (res2['hsrM'] < res1['hsrM'] - 500.0 and res2['convM'] >= 0.55 * res2['matchedLen']):
                         return res2
+
+        # Pass 2C: Guarded stop-anchored rescue for mixed_emu inferred/display legs (e.g.
+        # pruned junction chord jumps or corridor bends > 900 m) without splitting hairpins.
+        elif tier == 'mixed_emu' and source_kind in ('display', 'inferred') and gtfs_len >= 2000.0:
+            if not res1['ok'] and res1.get('reason') in ('disconnected', 'no_endpoints', 'corridor_deviation', 'len_circuit_breaker'):
+                res2 = run_pass2_with_relax(
+                    frozenset(('HSR', 'R', 'YARD', 'RR', 'R2')),
+                    throat_type=None,
+                    max_ratio=1.20,
+                    min_ratio=0.80,
+                    max_med_dev=6000.0,
+                    max_speed_kmh=250.0,
+                )
+                if res2['ok']:
+                    return res2
 
         if res1['ok']:
             return res1
@@ -2122,7 +2161,21 @@ def build(
 
             for p_a, p_b in pieces:
                 sub_coords = coords[p_a:p_b + 1]
-                revs = detect_reversals(sub_coords)
+                # A display/inferred span is strictly ONE non-stop leg between two consecutive
+                # scheduled stops: never split it on an unscheduled mid-leg U-turn spike!
+                # For GTFS shapes, only split at reversals anchored near a scheduled stop.
+                if source_kind == 'gtfs':
+                    raw_revs = detect_reversals(sub_coords)
+                    revs = [
+                        r for r in raw_revs
+                        if any(
+                            abs(sub_coords[r][0] - sx) < 0.03 and abs(sub_coords[r][1] - sy) < 0.025
+                            and dist_m(sub_coords[r][0], sub_coords[r][1], sx, sy) <= 2500.0
+                            for sx, sy in stop_coords
+                        )
+                    ]
+                else:
+                    revs = []
                 if revs:
                     reversal_splits += len(revs)
                 rev_cuts = [0] + revs + [len(sub_coords) - 1]

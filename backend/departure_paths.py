@@ -14,7 +14,14 @@ from index_rail_map import ROOT, coordinate, from_map_coordinates, _named_featur
 import sqlite3
 import zlib
 
-from shape_excursions import cumulative, early_station_pass, project_segment, simplify_leg
+from shape_excursions import (
+    cumulative,
+    early_station_pass,
+    find_hairpin_excursion,
+    project_segment,
+    prune_hairpin_excursions,
+    simplify_leg,
+)
 from train_relations import TIMETABLE, TRACKS, metres, point, seconds, shape_path, unpack
 
 STATION_ACCESS_METRES = 1800
@@ -928,6 +935,85 @@ def save_fallbacks(out,runs,locations,calendar):
                 group=number[0] if number[0].isalpha() else '#'
                 reviewed=witnesses.review(s,n,path,arr-dep,service,donors,group)
                 if reviewed: kind,path=reviewed
+            if kind != '含铁路轮渡推测':
+                hp = find_hairpin_excursion(path)
+                if hp is not None:
+                    cur_len = cumulative(path)[-1]
+                    mileages = tiles.station_distances(s, n)
+                    pruned_est = cur_len - hp['removed_m']
+                    documented = bool(mileages) and any(
+                        abs(cur_len - m) <= 1500.0 and (m - pruned_est) > max(3000.0, 0.08 * m)
+                        for m in mileages
+                    )
+                    if not documented:
+                        group = number[:1]
+                        limit = 380 if group in emu else 220
+                        cruise = max(1.0, (arr - dep) - min(60.0, (arr - dep) / 4.0))
+                        common = tuple(sorted(tiles.visits[s].keys() & tiles.visits[n].keys()))
+                        fast = 'hsr' if is_hsr else (group in fast_set)
+                        cur_ratio, cur_maxc = corridors.classic_conventional_exposure(path) if is_hsr else (0.0, 0.0)
+                        candidates = []
+                        alt_kind, alt_path = corridors.station_route(s, n, start, end, fast, common)
+                        if alt_path:
+                            candidates.append((alt_kind, alt_path))
+                        donor = donors.route(s, n, group if group.isalpha() else '#', start, end)
+                        if donor:
+                            candidates.append(('同类车径路推测', donor))
+                        if kind == '路网推测':
+                            tk, tp = tiles.route(s, n, start, end, group not in fast_set, prefer_hsr=is_hsr)
+                            if tk == '底图推测' and tp:
+                                candidates.append((tk, tp))
+                        best_rep = None
+                        for cand_kind, raw_cand in candidates:
+                            cand_path = [tuple(p) for p in raw_cand]
+                            cand_ds = cumulative(cand_path)
+                            cand_len = cand_ds[-1]
+                            if cand_len >= cur_len - 1000.0:
+                                continue
+                            if cand_len * 3.6 > (arr - dep) * limit:
+                                continue
+                            if early_station_pass(cand_path, cand_ds, end) is not None:
+                                continue
+                            if mileages and not any(
+                                abs(cand_len - m) <= max(5000.0, 0.15 * m) for m in mileages
+                            ):
+                                if any(abs(cur_len - m) <= max(5000.0, 0.15 * m) for m in mileages):
+                                    continue
+                            if is_ordinary:
+                                if line and corridors.follows_parallel_high_speed(cand_path, line):
+                                    continue
+                                if cand_len * 3.6 > 200 * cruise:
+                                    continue
+                                if cand_kind in {'底图接轨推测', '底图推测'} and corridors.conventional_coverage(cand_path) < 0.70:
+                                    continue
+                            elif is_hsr:
+                                c_ratio, c_maxc = corridors.classic_conventional_exposure(cand_path)
+                                if c_maxc > max(2000.0, cur_maxc) or c_ratio > max(0.10, cur_ratio + 0.02):
+                                    continue
+                            cand_hp = find_hairpin_excursion(cand_path)
+                            if cand_hp is not None and cand_hp['arm_m'] >= hp['arm_m'] - 1000.0:
+                                continue
+                            rank = (0 if cand_hp is None else 1, cand_len)
+                            if best_rep is None or rank < best_rep[0]:
+                                best_rep = (rank, cand_kind, cand_path)
+                        if best_rep is not None:
+                            _, kind, path = best_rep
+                        # Geometrically prune any remaining mid-leg hairpin spike/backtrack/overshoot.
+                        if find_hairpin_excursion(path) is not None:
+                            pruned, removed_m = prune_hairpin_excursions(path)
+                            if removed_m >= 1500.0 and len(pruned) >= 2:
+                                new_len = cumulative(pruned)[-1]
+                                if new_len >= max(300.0, metres(start, end) * 0.90) and new_len * 3.6 <= (arr - dep) * limit:
+                                    path = pruned
+                # Also prune short (250-1000 m) sharp tile-join / GTFS U-turn kinks so
+                # downstream OSM routing never hits an unroutable 180 deg mid-leg spike.
+                pruned_s, removed_s = prune_hairpin_excursions(path, min_arm_m=250.0, max_sep_m=450.0)
+                if removed_s >= 400.0 and len(pruned_s) >= 2:
+                    group = number[:1]
+                    limit = 380 if group in emu else 220
+                    new_len = cumulative(pruned_s)[-1]
+                    if new_len >= max(300.0, metres(start, end) * 0.90) and new_len * 3.6 <= (arr - dep) * limit:
+                        path = pruned_s
             indexed=[]
             distance=0.
             for p in path:
