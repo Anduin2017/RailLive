@@ -78,7 +78,7 @@ const stationSymbols = (() => {
     const styleLayers=map.getStyle().layers;
     baseLayers.forEach((id,index)=>{
       const base=styleLayers.find(layer=>layer.id===id);
-      const layout=Object.fromEntries(Object.entries(base.layout).filter(([key])=>!key.startsWith('icon-')));
+      const layout=Object.fromEntries(Object.entries(base.layout).filter(([prop])=>!prop.startsWith('icon-')));
       map.addLayer({...base,id:nameLayers[index],layout:{...layout,'text-rotation-alignment':'viewport'}});
       map.setLayoutProperty(id,'text-field','');
     });

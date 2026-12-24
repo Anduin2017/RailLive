@@ -1,4 +1,7 @@
-import asyncio,json,os,urllib.request
+import asyncio
+import json
+import os
+import urllib.request
 import websockets
 
 async def drive(port,scenario,viewport=None,init_script=None):

@@ -38,8 +38,8 @@ def platform_axis(seed, nearby, x, y):
             if not options:
                 break
             # Continue along the straightest branch of this railway at a turnout.
-            def alignment(q):
-                return sum((node[i]-prev[i])*(q[i]-node[i]) for i in (0,1))/math.dist(node,q)
+            def alignment(q, cur_node=node, cur_prev=prev):
+                return sum((cur_node[i]-cur_prev[i])*(q[i]-cur_node[i]) for i in (0,1))/math.dist(cur_node,q)
             forward = max(sorted(options),key=alignment)
             if alignment(forward) <= 0:
                 break

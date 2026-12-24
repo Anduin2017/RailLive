@@ -140,10 +140,12 @@ def build(output,step,bounds):
         h=hashlib.sha256()
         inputs = ['data/relations.sqlite','data/trains.sqlite','data/cnrail-graph.json.gz',
                   'space_tiles.py','region_live.py','line_live.py','departure_paths.py',
-                  'railway_graph.py','train_relations.py','osm_route_tracks.py']
+                  'train_classes.py','railway_graph.py','train_relations.py','osm_route_tracks.py']
         if OSM_ROUTES.is_file():
             inputs.append('data/osm-routes.sqlite')
-        for f in (INDEX, *(ROOT/name for name in inputs)):
+        osm_pkg = ROOT / 'osm_routing'
+        extra_pkg = sorted(osm_pkg.glob('*.py')) if osm_pkg.is_dir() else []
+        for f in (INDEX, *(ROOT/name for name in inputs), *extra_pkg):
             with f.open('rb') as stream: h.update(hashlib.file_digest(stream,'sha256').digest())
         h.update(encode([step,bounds]))
         return h.hexdigest()[:20]

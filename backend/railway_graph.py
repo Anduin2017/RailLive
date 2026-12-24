@@ -76,7 +76,7 @@ class RailwayGraph:
                 if len(kid_codes[kid]) == 1:
                     self.kid_for[code] = kid
         self.stop_for = {kid: code for code, kid in self.kid_for.items()}
-        self.station_match = {kid:'telegraph' for kid in self.stop_for}
+        self.station_match = dict.fromkeys(self.stop_for, 'telegraph')
 
         # Some source junctions have no telegraph code. Require a unique name
         # on both sides plus independent agreement after map-grid calibration.

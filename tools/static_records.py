@@ -10,7 +10,7 @@ from pathlib import Path
 import sqlite3
 
 from server import (DB, GRAPH, Handler, RAIL_SELECTION, LINE_FACTS, CNRAIL_LINES,
-                    TRIP_SUMMARY, annotate_position, motion_lines, query_catalog, trip_numbers_map)
+                    TRIP_SUMMARY, annotate_position, query_catalog, trip_numbers_map)
 from train_relations import TRACKS, overview, timetable
 from region_live import trip_display
 from station_statistics import station_line_attribution

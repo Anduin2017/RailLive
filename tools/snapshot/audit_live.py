@@ -115,21 +115,21 @@ def scan_orders(runs, calendar, names, emit, daily):
             for extra in range((start+duration)//DAY+1):
                 begin=bisect_right(starts,start-extra*DAY)
                 end=bisect_left(starts,start+duration-extra*DAY)
-                for later,travel,fast,k,l in rows[begin:end]:
+                for later,travel,fast,k,end_idx in rows[begin:end]:
                     if later+extra*DAY+travel>=start+duration: continue
                     label,other_service,other_shape,visits=runs[fast]
                     # Adjacent common anchors only; nested station pairs describe
                     # the same change. Discard ambiguous reversed visit orders.
                     if any(u in positions[fast] and u in positions[slow] for u,_,_ in calls[i+1:j]): continue
-                    if any(u in positions[slow] and u in positions[fast] for u,_,_ in visits[k+1:l]): continue
+                    if any(u in positions[slow] and u in positions[fast] for u,_,_ in visits[k+1:end_idx]): continue
                     offset=calls[i][2]//DAY+extra-visits[k][2]//DAY
                     days=overlaps(service,other_service,offset)
                     if not days: continue
                     shift=offset*DAY
-                    def anchor(a,b):
-                        u,arr,dep=calls[a]
-                        return a,b,u,arr,dep,visits[b][1]+shift,visits[b][2]+shift
-                    p,q=anchor(i,k),anchor(j,l)
+                    def anchor(a,b,cur_calls=calls,cur_visits=visits,cur_shift=shift):
+                        u,arr,dep=cur_calls[a]
+                        return a,b,u,arr,dep,cur_visits[b][1]+cur_shift,cur_visits[b][2]+cur_shift
+                    p,q=anchor(i,k),anchor(j,end_idx)
                     sites=[]
                     if j>i+1 and shape and other_shape:
                         spans=pair_spans(shape,other_shape)

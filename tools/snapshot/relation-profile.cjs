@@ -10,7 +10,7 @@ const env = {
     const dx=x+5.130512189, dy=y-1.104685380, det=a*d-b*c;
     const lon=(d*dx-b*dy)/det, lat=(a*dy-c*dx)/det;
     if (lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271) return [lon, lat];
-    const axis=6378245.0, ee=0.00669342162296594323, px=lon-105.0, py=lat-35.0;
+    const axis=6378245.0, ee=0.006693421622965943, px=lon-105.0, py=lat-35.0;
     let dlat=-100.0+2.0*px+3.0*py+0.2*py*py+0.1*px*py+0.2*Math.sqrt(Math.abs(px));
     dlat+=(20.0*Math.sin(6.0*px*Math.PI)+20.0*Math.sin(2.0*px*Math.PI))*2.0/3.0;
     dlat+=(20.0*Math.sin(py*Math.PI)+40.0*Math.sin(py/3.0*Math.PI))*2.0/3.0;

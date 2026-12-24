@@ -58,37 +58,13 @@ def matches_tile_line(tile_name, gtfs_line):
     return base in TILE_LINE_ALIASES.get(gtfs_line, ())
 
 
-DEC28_TRANSITION = '20261228'
-
-
-def conventional_prefixes(first_service_day):
-    # Trip geometry is shared by its dated departures. The publication date
-    # of the feed does not identify which numbering scheme a trip uses.
-    if first_service_day < '20261125':
-        return frozenset('KTZ0123456789')
-    return frozenset('ZNV')
-
-
-def emu_prefixes(first_service_day=''):
-    # From 2026-12-28 (Q1 2027 timetable), China Railway repurposes T (高T, 300 km/h)
-    # and K (高K, 200-250 km/h) for high-speed EMU services alongside G/D/C.
-    if first_service_day >= DEC28_TRANSITION:
-        return frozenset('GTKDC')
-    return frozenset('GDC')
-
-
-def fast_prefixes(first_service_day=''):
-    return emu_prefixes(first_service_day) | frozenset('S')
-
-
-def trip_first_days(db):
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dates'").fetchone():
-        return {}
-    return dict(db.execute("""
-        SELECT trips.id, first_day FROM trips JOIN (
-            SELECT service, min(date) AS first_day FROM dates WHERE kind=1 GROUP BY service
-        ) AS calendars ON trips.service=calendars.service
-    """))
+from train_classes import (
+    DEC28_TRANSITION,
+    conventional_prefixes,
+    emu_prefixes,
+    fast_prefixes,
+    trip_first_days,
+)
 
 
 def conventional_trips(db):
@@ -773,10 +749,10 @@ def save_fallbacks(out,runs,locations,calendar):
                 continue
             if arr<=dep:
                 raise ValueError(f'{trip}: nonpositive running time {s} to {n}')
-            def endpoint(code):
+            def endpoint(code, trip_id=trip):
                 mapped,gtfs=locations[code]
                 if not (mapped or gtfs):
-                    raise ValueError(f'{trip}: missing station position {code}')
+                    raise ValueError(f'{trip_id}: missing station position {code}')
                 return tuple(geographic(mapped) if mapped else gtfs)
             start,end=endpoint(s),endpoint(n)
             if (legs is None or legs[seq]) and anchors and None not in anchors[seq:seq+2] and anchors[seq+1]>anchors[seq]:

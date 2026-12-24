@@ -244,7 +244,7 @@ const spaceTime = (() => {
         ? [Math.floor(Number(key.slice(2))/1024),Number(key.slice(2))%1024]
         : key.split('/')[0].split('_').map(Number);
       return {key,priority,distance:Math.hypot(x+.5-cx,y+.5-cy)};
-    }).sort((a,b)=>a.priority-b.priority || a.distance-b.distance);
+    }).sort((p,q)=>p.priority-q.priority || p.distance-q.distance);
     for(const [key,c] of pending)if(!jobs.has(key))c.abort();
     trim();pump();
   }

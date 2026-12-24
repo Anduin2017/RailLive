@@ -7,6 +7,7 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import sys
@@ -72,6 +73,53 @@ def build(snapshot, output, jobs):
         print(f'静态站点已生成：{output}', flush=True)
 
 
+_LOCAL_ASSET_RE = re.compile(
+    r'(?P<attr>\b(?:src|href)=["\'])(?P<path>(?:\.\.?/)[^"\']+\.(?:js|css))(?:\?v=[^"\']*)?(?P<quote>["\'])'
+)
+
+
+def stamp_asset_hashes(site):
+    """Stamp content-based ?v=<sha256[:10]> cache busters onto local JS/CSS references."""
+    digest_cache = {}
+    site_root = site.resolve()
+
+    def asset_digest(target):
+        key = target.resolve()
+        if key not in digest_cache:
+            if not key.is_file() or (site_root not in key.parents and key != site_root):
+                raise FileNotFoundError(f'Missing static asset referenced by HTML: {target}')
+            digest_cache[key] = hashlib.sha256(key.read_bytes()).hexdigest()[:10]
+        return digest_cache[key]
+
+    def rewrite_html(html_path):
+        original = html_path.read_text(encoding='utf-8')
+        base_dir = html_path.parent
+
+        def replace(match):
+            rel = match.group('path')
+            ver = asset_digest(base_dir / rel)
+            return f"{match.group('attr')}{rel}?v={ver}{match.group('quote')}"
+
+        updated = _LOCAL_ASSET_RE.sub(replace, original)
+        if updated != original:
+            html_path.write_text(updated, encoding='utf-8')
+
+    index_html = site / 'index.html'
+    index_text = index_html.read_text(encoding='utf-8')
+    if '<!-- static-data -->' in index_text:
+        index_html.write_text(
+            index_text.replace('<!-- static-data -->', '<script defer src="./static-data.js"></script>'),
+            encoding='utf-8',
+        )
+    rewrite_html(index_html)
+    for folder in ('directory', 'lines', 'stations'):
+        subdir = site / folder
+        if subdir.is_dir():
+            for page in subdir.glob('*.html'):
+                rewrite_html(page)
+    return digest_cache
+
+
 def copy_assets(snapshot, site):
     shutil.copytree(ROOT / 'web', site, dirs_exist_ok=True)
     for name in PUBLIC_MAP:
@@ -110,9 +158,7 @@ def copy_assets(snapshot, site):
         f"共 {seo_stats['urls']} 个 Sitemap URL（{seo_stats['bytes'] / 1024:.1f} KB）。",
         flush=True,
     )
-    html = site / 'index.html'
-    static_ver = hashlib.sha256((site / 'static-data.js').read_bytes()).hexdigest()[:10]
-    html.write_text(html.read_text().replace('<!-- static-data -->', f'<script defer src="./static-data.js?v={static_ver}"></script>'))
+    stamp_asset_hashes(site)
 
 
 if __name__ == '__main__':

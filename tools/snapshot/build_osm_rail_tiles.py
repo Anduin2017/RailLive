@@ -304,13 +304,12 @@ def _build_tile(args):
 
 
 def _iter_features(archive_path: Path):
-    name = str(archive_path)
-    if name.endswith('.xz'):
-        opener = lambda p: lzma.open(p, 'rt', encoding='utf-8')
-    elif name.endswith('.gz'):
-        opener = lambda p: gzip.open(p, 'rt', encoding='utf-8')
-    else:
-        opener = lambda p: p.open('r', encoding='utf-8')
+    def opener(p):
+        if str(p).endswith('.xz'):
+            return lzma.open(p, 'rt', encoding='utf-8')
+        if str(p).endswith('.gz'):
+            return gzip.open(p, 'rt', encoding='utf-8')
+        return p.open('r', encoding='utf-8')
 
     with opener(archive_path) as f:
         for line in f:

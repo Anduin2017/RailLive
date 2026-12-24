@@ -25,11 +25,11 @@ class TrainRelationsTest(unittest.TestCase):
         use_day = day
         if use_day is None:
             common = set()
-            for i, row in runs.items():
+            for row in runs.values():
                 if row[0] != number:
                     continue
                 s1 = calendar.get(row[1], set())
-                for j, row2 in runs.items():
+                for row2 in runs.values():
                     if row2[0] == other:
                         common |= s1 & calendar.get(row2[1], set())
             use_day = date.fromordinal(max(common)).isoformat() if common else self.day
