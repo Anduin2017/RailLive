@@ -20,7 +20,7 @@ def infer_routes(src, out):
     wanted = {(a[0], b[0]) for trip, _ in missing for a,b in zip(calls[trip], calls[trip][1:])}
     inherited = inherited_shapes(src)
     candidates = defaultdict(dict)
-    for trip, number, shape in trips:
+    for trip, _number, shape in trips:
         if not shape or trip in inherited:
             continue
         row = out.execute('SELECT anchors FROM profiles WHERE trip=?',(trip,)).fetchone()

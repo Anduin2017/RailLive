@@ -25,6 +25,13 @@ def prepare(output, snapshot):
         for source in folder.iterdir():
             if source.suffix in ('.py', '.cjs'):
                 shutil.copy2(source, output / source.name)
+            elif source.is_dir() and (source / '__init__.py').is_file():
+                shutil.copytree(
+                    source,
+                    output / source.name,
+                    dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc'),
+                )
     public = output / 'public'
     shutil.copytree(ROOT / 'web', public, dirs_exist_ok=True)
     link('public/train-motion.js', output / 'train-motion.js')

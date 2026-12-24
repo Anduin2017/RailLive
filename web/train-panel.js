@@ -186,20 +186,20 @@ function trainMotionView(trip, host, runPicker) {
       const departed=stop!==destination && stop.depart!==null && sec>=stop.depart;
       const atTerminus=finished && stop===destination;
       const departure=i===0 || stop===parked || departed;
-      const event=departure ? stop.depart : stop.arrive;
+      const stopEvent=departure ? stop.depart : stop.arrive;
       const upcoming=waiting ? i===0 : stop===next;
       const state=stop===parked ? 'parked' : departed || atTerminus ? 'past' : upcoming ? 'upcoming' : 'future';
       if (row.className!==state) row.className=state;
-      const clock=event===null ? null : liveTimeline.iso(run.serviceMidnight+event*1000);
+      const clock=stopEvent===null ? null : liveTimeline.iso(run.serviceMidnight+stopEvent*1000);
       const time=clock ? (clock.slice(0,10)===today?'':clock.slice(5,10)+' ')+clock.slice(11,16) : '—';
       if (scheduled.textContent!==time) scheduled.textContent=time;
       let status;
       if (atTerminus) status='已终到';
       else if (departed) status='已离站';
-      else if (event===null) status='时刻待定';
+      else if (stopEvent===null) status='时刻待定';
       else {
         const prefix=stop===parked ? '停靠中 · ' : upcoming ? (waiting ? '待始发 · ' : '下一站 · ') : '';
-        status=prefix+duration(event-sec)+(departure?' 后开':' 后到');
+        status=prefix+duration(stopEvent-sec)+(departure?' 后开':' 后到');
       }
       if (countdown.textContent!==status) countdown.textContent=status;
     });
@@ -247,9 +247,9 @@ function trainMotionView(trip, host, runPicker) {
       const i=calls.findIndex(c=>c.arrive<=sec && sec<c.depart);
       if (i>=0) {
         const incoming=trip.displayLegs?.find(l=>l.seq===i-1);
-        const track=incoming || trip.displayLegs?.find(l=>l.seq===i);
-        if (track) sample={at:incoming ? track.path.at(-1)[0] : 0,speed:0,dwellTrack:track,
-          coord:s=>indexedTrackPoint(track.path,s).coord};
+        const dwellLeg=incoming || trip.displayLegs?.find(l=>l.seq===i);
+        if (dwellLeg) sample={at:incoming ? dwellLeg.path.at(-1)[0] : 0,speed:0,dwellTrack:dwellLeg,
+          coord:s=>indexedTrackPoint(dwellLeg.path,s).coord};
       }
     }
     if (updatePanel) {
@@ -294,8 +294,8 @@ function trainMotionView(trip, host, runPicker) {
     }
     // Display legs restart their distance at zero. A seek to the same distance
     // on a different leg must still move both the train and its camera.
-    const track=sample.display || sample.leg || sample.dwellTrack || model?.path;
-    const moved=at!==lastAt || track!==lastTrack;
+    const activeTrack=sample.display || sample.leg || sample.dwellTrack || model?.path;
+    const moved=at!==lastAt || activeTrack!==lastTrack;
     const parked=!sample.leg && !sample.display;
     const nextStop=calls.find((s,i)=>i>0 && s.arrive!==null && s.arrive>sec);
     const departedSec=sample.display ? sample.display.start : (prevStop?.depart ?? calls[0]?.depart);
@@ -305,7 +305,7 @@ function trainMotionView(trip, host, runPicker) {
     if (!moved && caption===lastCaption && parked===lastParked && !zoomChanged && opacity===1) return;
     lastZoom=map.getZoom();
     lastAt=at;
-    lastTrack=track;
+    lastTrack=activeTrack;
     lastCaption=caption;
     lastParked=parked;
     const firstPose=!position;

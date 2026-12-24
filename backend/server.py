@@ -161,12 +161,12 @@ def station_details(db, station):
         for edge in gtfs:
             eid = GRAPH.eid_for.get(edge["line"])
             matching = [r for r in result["lines"] if eid and r["eid"] == eid]
-            def same_neighbors(record):
+            def same_neighbors(record, target=edge):
                 def neighbors(side):
                     return {d["name"] for d in record["directions"][side] if d["name"]} or {None}
                 previous, following = neighbors("previous"), neighbors("next")
-                return ((edge["previous"] in previous and edge["next"] in following) or
-                        (edge["next"] in previous and edge["previous"] in following))
+                return ((target["previous"] in previous and target["next"] in following) or
+                        (target["next"] in previous and target["previous"] in following))
             if not any(same_neighbors(record) for record in matching):
                 result["gtfsDifferences"].append(edge)
     else:

@@ -44,8 +44,8 @@ counts = Counter()
 examples = []
 for edge, visits in bins.items():
     visits.sort(key=lambda v:v[0])
-    for i, (start,end,num,shape) in enumerate(visits):
-        for later,arrival,other,path in visits[i+1:]:
+    for i, (start,end,num,_shape) in enumerate(visits):
+        for later,arrival,other,_path in visits[i+1:]:
             if later >= end:
                 break
             if later == start or arrival >= end or num == other:

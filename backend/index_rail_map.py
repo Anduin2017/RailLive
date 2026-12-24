@@ -292,7 +292,7 @@ def main():
                 detail_stations[name][feature['properties']['name']] = shape['coordinates']
         for name, points in coordinates.items():
             entry = index.setdefault(name, {'stations': {}})
-            corners = points + [p for p in entry.get('bounds', ())]
+            corners = points + list(entry.get('bounds', ()))
             longitudes, latitudes = zip(*corners)
             entry['bounds'] = [[min(longitudes), min(latitudes)], [max(longitudes), max(latitudes)]]
             entry['stations'].update(detail_stations[name])

@@ -10,7 +10,7 @@ import zlib
 
 from departure_paths import trip_first_days
 from infer_routes import infer_routes
-from server import DB, ROOT, GRAPH, load_trip_stops, motion_lines
+from server import DB, ROOT, load_trip_stops, motion_lines
 
 
 def pack(value):
@@ -22,7 +22,7 @@ def fingerprint():
     for path in [DB, ROOT/'data/cnrail-graph.json.gz', ROOT/'data/line-facts.json', ROOT/'server.py',
                  ROOT/'catalog.py', ROOT/'train-motion.js', ROOT/'relation-profile.cjs', ROOT/'infer_routes.py',
                  ROOT/'departure_paths.py', ROOT/'corridor_paths.py', ROOT/'shape_excursions.py',
-                 ROOT/'index_rail_map.py', Path(__file__)]:
+                 ROOT/'train_classes.py', ROOT/'index_rail_map.py', Path(__file__)]:
         h.update(hashlib.sha256(path.read_bytes()).digest())
     # Donor eligibility also depends on the track classes in the source tiles.
     tiles = ROOT/'map/tiles/8'

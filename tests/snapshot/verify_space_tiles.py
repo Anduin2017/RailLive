@@ -1,5 +1,4 @@
 """Exhaustively reconcile serialized spatial/time membership against the regional index."""
-from bisect import bisect_right
 from collections import Counter, defaultdict
 from contextlib import closing
 from itertools import product
@@ -14,7 +13,6 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[2] / 'build/app'))
 from departure_paths import geographic
 from region_live import INDEX, WINDOW, DAY, station_locations, timetable
-from train_relations import unpack
 
 
 def load(p):

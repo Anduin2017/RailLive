@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "rules": {
+    "eqeqeq": ["error", "smart"],
+    "no-var": "error",
+    "no-debugger": "error",
+    "no-shadow": "error",
+    "no-loss-of-precision": "error",
+    "no-constant-condition": "error",
+    "no-unused-vars": "off",
+    "no-underscore-dangle": "off",
+    "no-unmodified-loop-condition": "off",
+    "unicorn/consistent-function-scoping": "off",
+    "unicorn/prefer-add-event-listener": "off",
+    "unicorn/prefer-global-this": "off",
+    "unicorn/no-array-sort": "off",
+    "unicorn/no-array-reverse": "off",
+    "unicorn/no-new-array": "error"
+  },
+  "ignorePatterns": [
+    "web/vendor/**",
+    "build/**",
+    "dist/**",
+    "inputs/**",
+    "snapshot/**"
+  ]
+}

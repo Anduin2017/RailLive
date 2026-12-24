@@ -35,7 +35,7 @@ class RouteExcursionTest(unittest.TestCase):
     def test_known_excess_mileage(self):
         for number,seq,lo,hi in [('S5127',0,2.8,4),('C2601',0,20,24),('C1158',4,27,34),('D962',3,390,440)]:
             trip = next(i for i,r in timetable()[0].items() if r[0]==number)
-            override = next((l for l in trip_display(trip) if l['seq']==seq),None)
+            override = next((leg for leg in trip_display(trip) if leg['seq']==seq),None)
             anchors = indexed_profile(trip)[2]
             km = (override['path'][-1][0] if override else anchors[seq+1]-anchors[seq])/1000
             self.assertTrue(lo<km<hi,(number,km))

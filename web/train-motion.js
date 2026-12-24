@@ -20,10 +20,10 @@ function peerDistance(samples, t) {
 function motionPath(points, trackSpans = null) {
   const metres = Math.PI * 6371008.8 / 180;
   const segments = [];
-  const distances = new Array(points.length).fill(0);
+  const distances = Array.from({length: points.length}, () => 0);
   let length = 0;
   if (trackSpans?.length) {
-    const raw = new Array(points.length).fill(0);
+    const raw = Array.from({length: points.length}, () => 0);
     for (let i = 1; i < points.length; i++) {
       const [x,y] = points[i-1], [u,v] = points[i];
       raw[i] = raw[i-1] + metres * Math.hypot((u-x)*Math.cos((y+v)*Math.PI/360), v-y);
@@ -291,13 +291,13 @@ function motionLeg(start, end, duration, sections, fast, approach = null) {
   nodes[0].v=nodes[0].time=0;
   travel(hi,true);
   function sample(seconds) {
-    let lo=1, hi=nodes.length-1;
-    while (lo<hi) {
-      const mid=(lo+hi)>>>1;
-      if (nodes[mid].time<seconds) lo=mid+1;
-      else hi=mid;
+    let left=1, right=nodes.length-1;
+    while (left<right) {
+      const mid=(left+right)>>>1;
+      if (nodes[mid].time<seconds) left=mid+1;
+      else right=mid;
     }
-    const n=nodes[lo],prev=nodes[lo-1];
+    const n=nodes[left],prev=nodes[left-1];
     const dt=Math.min(n.time-prev.time,Math.max(0,seconds-prev.time));
     const speed=prev.v+(n.v-prev.v)*dt/(n.time-prev.time);
     const f=(prev.v+speed)*dt/2/(n.distance-prev.distance);
@@ -356,4 +356,18 @@ function makeTrainMotion(trip) {
     return null;
   }
   return {path,state};
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    peerDistance,
+    motionPath,
+    motionSections,
+    isDec28EmuScheme,
+    isFastTrainNumber,
+    approachProfile,
+    motionLeg,
+    matchTrainPath,
+    makeTrainMotion
+  };
 }

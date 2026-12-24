@@ -1,0 +1,30 @@
+[tool.ruff]
+target-version = "py311"
+exclude = [
+    "build",
+    "dist",
+    "inputs",
+    "snapshot",
+    ".git",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",      # pycodestyle errors
+    "F",      # pyflakes (undefined names, unused imports/vars, redefinitions)
+    "W",      # pycodestyle warnings
+    "B",      # flake8-bugbear (loop-closure traps, mutable defaults, etc.)
+    "T10",    # forbid debugger/breakpoint leftovers
+    "PIE",    # unnecessary pass / redundant patterns
+    "C4",     # comprehension bugs & redundancies
+    "RUF100", # forbid stale # noqa comments
+]
+ignore = [
+    "B019",   # lru_cache on helper methods where instances live for process lifetime
+    "B905",   # zip() without strict= (intentional unequal-length slicing in polyline loops)
+    "C408",   # dict() literal style
+    "E402",   # sys.path.insert before local module imports in scripts/tests
+    "E501",   # line length handled pragmatically in SQL/HTML templates
+    "E701",   # compact single-line guard clauses (if not x: continue)
+    "E702",   # compact multi-statement lines in test/setup helpers
+]

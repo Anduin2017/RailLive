@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / 'build/app'
 sys.path.insert(0, str(APP if (APP / 'departure_paths.py').exists() else ROOT / 'backend'))
 
-from departure_paths import (  # noqa: E402
+from departure_paths import (
     conventional_prefixes,
     conventional_trips,
     emu_prefixes,

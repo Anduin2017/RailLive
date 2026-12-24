@@ -28,7 +28,7 @@ _BaseHandler = osmium.SimpleHandler if osmium is not None else object
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'backend'))
-from index_rail_map import fields  # noqa: E402
+from index_rail_map import fields
 
 SPEED_RE = re.compile(r'(\d{2,3})')
 CJK_RE = re.compile(r'[\u4e00-\u9fff]')
@@ -400,12 +400,12 @@ def extract_pbfs(pbfs, output: Path, tiles_dir: Path):
     print(f'[OSM Extract] Loaded {len(canonical_set):,} canonical line names ({len(hsr_set):,} HSR)', flush=True)
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    if str(output).endswith('.xz'):
-        opener = lambda p: lzma.open(p, 'wt', encoding='utf-8', preset=6)
-    elif str(output).endswith('.gz'):
-        opener = lambda p: gzip.open(p, 'wt', encoding='utf-8', compresslevel=6)
-    else:
-        opener = lambda p: p.open('w', encoding='utf-8')
+    def opener(p):
+        if str(p).endswith('.xz'):
+            return lzma.open(p, 'wt', encoding='utf-8', preset=6)
+        if str(p).endswith('.gz'):
+            return gzip.open(p, 'wt', encoding='utf-8', compresslevel=6)
+        return p.open('w', encoding='utf-8')
 
     seen_ids = set()
     total_stats = Counter()

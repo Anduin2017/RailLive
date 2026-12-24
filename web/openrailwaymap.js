@@ -39,7 +39,7 @@ function openRailwayOverlay(map, before, onReady, onError) {
       bottom = Math.min(count-1,Math.max(...ys));
       if ((right-left+1)*(bottom-top+1) <= 48 || zoom === 2) break;
       zoom--;
-    } while (true);
+    } while (zoom >= 2);
 
     const visible = [];
     const {clientWidth: width, clientHeight: height} = map.getCanvas();

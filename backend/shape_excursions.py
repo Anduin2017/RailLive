@@ -6,6 +6,7 @@ import json
 import math
 import re
 
+from train_classes import is_emu_train_number, trip_first_days
 from train_relations import metres, seconds
 
 
@@ -348,7 +349,7 @@ def repair_shapes(db):
         if m:
             axes[code][line] = float(m[1].replace(',',''))*1000
     visits = defaultdict(list)
-    for shape,trip,number,code,x,y,arr,dep in db.execute("""
+    for shape,trip,_number,code,x,y,arr,dep in db.execute("""
         SELECT shape,trips.id,number,station,lon,lat,arrival,departure FROM trips
         JOIN times ON trip=trips.id JOIN stops ON station=stops.id
         WHERE shape<>'' ORDER BY trip,seq"""):
@@ -356,12 +357,7 @@ def repair_shapes(db):
     by_shape = defaultdict(list)
     for shape,trip,number in db.execute("SELECT shape,id,number FROM trips WHERE shape<>''"):
         by_shape[shape].append((trip,number))
-    has_dates = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dates'").fetchone()
-    first_days = dict(db.execute("""
-        SELECT trips.id, first_day FROM trips JOIN (
-            SELECT service, min(date) AS first_day FROM dates WHERE kind=1 GROUP BY service
-        ) AS calendars ON trips.service=calendars.service
-    """)) if has_dates else {}
+    first_days = trip_first_days(db)
     repaired = 0
     for shape,blob in db.execute('SELECT id,path FROM shapes').fetchall():
         path = list(map(tuple,json.loads(gzip.decompress(blob))))
@@ -384,7 +380,7 @@ def repair_shapes(db):
                 dest,_,arr,_ = calls[i+1]
                 km = [abs(axes[code][k]-axes[dest][k]) for k in axes[code].keys() & axes[dest].keys()]
                 leg = [a[3],*path[bisect_right(distances,a[1]):bisect_left(distances,b[1])],b[3]]
-                is_emu = number[:1] in 'GDC' or (first_days.get(trip,'') >= '20261228' and number[:1] in 'TK')
+                is_emu = is_emu_train_number(number, first_days.get(trip, ''))
                 fixed = simplify_leg(leg,arr-dep,380 if is_emu else 220,km)
                 if fixed:
                     pieces.extend(path[cursor:bisect_left(distances,a[1])])

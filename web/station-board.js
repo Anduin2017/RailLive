@@ -130,11 +130,11 @@ function showStationBoard(host, station, data) {
           const scheduled = liveTimeline.iso(at);
           row.title = '\u8ba1\u5212' + (field === 'arrival' ? '\u5230\u7ad9' : '\u53d1\u8f66') + ' ' +
             scheduled.slice(0,10) + ' ' + scheduled.slice(11,19) + ' \u00b7 \u70b9\u51fb\u8df3\u5230\u6b64\u523b';
-          const title = el('span', null, row);
-          el('strong', train.number, title);
+          const titleEl = el('span', null, row);
+          el('strong', train.number, titleEl);
           if (field === 'departure') {
             const label = train.kind === 'origin' ? '\u672c\u7ad9\u59cb\u53d1' : '\u7ecf\u505c';
-            el('span', label, title, 'board-call-kind');
+            el('span', label, titleEl, 'board-call-kind');
           }
           const timer = el('time', null, row, 'board-countdown');
           const clockText = ms => {

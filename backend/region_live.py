@@ -12,7 +12,7 @@ from index_rail_map import tile_coordinate
 from osm_route_tracks import FLAG_DIRECTED, FLAG_OSM_ROUTED, flags_for_range, load_display_route, load_shape_route
 from station_statistics import map_point
 from line_live import WINDOW, carriage_path, departure_anchors, indexed_profile, label_stops
-from train_relations import DAY, TRACKS, TIMETABLE, shape_path, timetable, unpack
+from train_relations import DAY, TRACKS, TIMETABLE, shape_path, timetable
 
 INDEX = TRACKS.with_name('region.sqlite')
 ORIGIN_BOARD_SECONDS = 120

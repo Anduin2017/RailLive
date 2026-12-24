@@ -8,7 +8,7 @@ const regionLive = (() => {
   const status=document.querySelector('#region-status');
 
   let last='', focus, lastFocus, completeFrame, lastTrains=[];
-  const runKey=(id,day)=>id+'/'+day;
+  const runKey=(tripId,day)=>tripId+'/'+day;
   const empty=()=>({type:'FeatureCollection',features:[]});
 
   const trainSwitch=document.querySelector('#map-show-trains');

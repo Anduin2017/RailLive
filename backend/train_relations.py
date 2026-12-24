@@ -268,8 +268,8 @@ def overview(db, trip, day):
             shared=[]
             for span in paths:
                 if not own or not curves: continue
-                def occupancy(samples,side):
-                    first,last=span[0][side]-1,span[-1][side]+1
+                def occupancy(samples,side,current_span=span):
+                    first,last=current_span[0][side]-1,current_span[-1][side]+1
                     inside=[t for t,s in samples if s is not None and first<=s<=last]
                     return (inside[0]-20,inside[-1]+20) if inside else None
                 a,b=occupancy(own,0),occupancy(curves,1)

@@ -1,5 +1,6 @@
 """Sample rendered G3649 glyph pixels across the 11:55 window boundary in both directions."""
-import asyncio,sys
+import asyncio
+import sys
 from browser_driver import drive
 
 async def check(ev,wait):
