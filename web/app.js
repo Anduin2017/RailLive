@@ -162,6 +162,7 @@ function setupMapSettings() {
   dialog.addEventListener('click', event => {
     if (event.target === dialog) dialog.close();
   });
+  if (typeof themeControl !== 'undefined') themeControl.bindControls();
 }
 
 setupMapSettings();
@@ -837,6 +838,7 @@ function ensureSelectedTrainSource() {
     'text-field':['get','caption'],'text-font':['Noto Sans Regular'],'text-size':12,
     ...liveTrainLabelPlacement,'text-max-width':128
   },paint:{'text-color':'#492571','text-halo-color':'white','text-halo-width':1.6,'text-opacity':['coalesce',['get','opacity'],1]}},stationSymbols.nameLayers[0]);
+  if (typeof themeControl !== 'undefined') themeControl.applyToMap(map);
   return map.getSource('selected-train');
 }
 
@@ -1006,6 +1008,7 @@ async function start() {
   for (const source of Object.values(style.sources)) {
     if (source.tiles) source.tiles=source.tiles.map(localAsset);
   }
+  if (typeof themeControl !== 'undefined') themeControl.applyToStyle(style);
   const layers=style.layers, scenerySource=style.sources.scenery;
   if (baseMode==='blank') {
     style.layers=layers.filter(layer=>layer.source!=='scenery');
@@ -1068,6 +1071,7 @@ async function start() {
     },paint:{'text-color':'#642f9d','text-halo-color':'#fff','text-halo-width':2}});
     setupBasemaps(layers,scenerySource);
     gpsLocate.install();
+    if (typeof themeControl !== 'undefined') themeControl.applyToMap(map);
     refreshRoute();
     const params = new URLSearchParams(location.search);
     const view = params.get('view')?.split(',').map(Number);

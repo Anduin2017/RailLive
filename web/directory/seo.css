@@ -17,7 +17,7 @@
 }
 
 html {
-  color-scheme: light;
+  color-scheme: light dark;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
   line-height: 1.6;
   color: var(--ink);
@@ -377,5 +377,77 @@ td.lead a,
   td {
     padding: 7px 8px;
     font-size: 0.86rem;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d131a;
+    --surface: #141d26;
+    --surface-soft: #1b2834;
+    --ink: #e5eff5;
+    --muted: #98aebc;
+    --border: #283848;
+    --brand: #55cca9;
+    --brand-dark: #7de0c2;
+    --hsr: #ff8e7a;
+    --fast: #f4be72;
+    --regular: #7fc4e8;
+  }
+
+  .topbar {
+    background: #0e2823;
+    border-bottom-color: #1d443b;
+  }
+
+  .hero {
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  }
+
+  .badge-high {
+    background: #351c18;
+    border-color: #66352c;
+  }
+
+  .badge-fast,
+  .badge-mixed {
+    background: #332512;
+    border-color: #614621;
+  }
+
+  .badge-regular {
+    background: #142a38;
+    border-color: #28516b;
+  }
+
+  .cta-button {
+    background: #247862;
+    color: #f4fbf8;
+  }
+
+  .cta-button:hover {
+    background: #2d9177;
+  }
+
+  th,
+  td {
+    border-bottom-color: #21303e;
+  }
+
+  th {
+    background: #192531;
+  }
+
+  tbody tr:hover {
+    background: #1b2733;
+  }
+
+  .station-item {
+    background: #18232e;
+    border-color: #263646;
+  }
+
+  .footer {
+    background: #101821;
   }
 }

@@ -7,6 +7,7 @@
   <title>中国铁路实况 · RailLive — 全国高铁与普速列车实时位置推演地图</title>
   <meta name="description" content="在全国铁路地图上按北京时间实时推演高铁、动车与普速列车位置和速度。支持搜索 1.7 万余个车次号、3,200 余座车站与铁路线路，查看列车运行径路、完整时刻表、交会关系与车站实时到发看板。">
   <meta name="theme-color" content="#236553">
+  <meta name="color-scheme" content="light dark">
   <link rel="canonical" href="https://raillive.anduinlab.com/">
   <link rel="icon" href="./favicon.ico" sizes="48x48">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
@@ -77,6 +78,8 @@
   <link rel="stylesheet" href="./vendor/mapbox-gl.css">
   <link rel="stylesheet" href="./app.css">
   <link rel="stylesheet" href="./catalog.css">
+  <link rel="stylesheet" href="./theme.css">
+  <script src="./theme.js"></script>
   <!-- static-data -->
   <script defer src="./vendor/mapbox-gl.js"></script>
   <script defer src="./geo.js"></script>
@@ -129,6 +132,15 @@
         <circle cx="12" cy="12" r="10"/>
         <path d="M9 9a3 3 0 0 1 6 0c0 2.2-3 2.4-3 5" stroke-linecap="round"/>
         <circle cx="12" cy="17" r="1" fill="currentColor" stroke="none"/>
+      </svg>
+    </button>
+    <button id="theme-toggle" type="button" aria-label="切换深色主题" title="切换深色主题" aria-pressed="false">
+      <svg class="theme-icon-moon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+      </svg>
+      <svg class="theme-icon-sun" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
       </svg>
     </button>
   </nav>
@@ -234,6 +246,14 @@
         <h2 id="map-settings-title">地图设置</h2>
         <button type="submit" class="catalog-close" aria-label="关闭设置">×</button>
       </div>
+      <fieldset class="map-settings-switches">
+        <legend>外观主题</legend>
+        <div class="theme-segmented" role="group" aria-label="外观主题">
+          <button type="button" data-theme-option="auto" aria-pressed="true">跟随系统</button>
+          <button type="button" data-theme-option="light" aria-pressed="false">浅色</button>
+          <button type="button" data-theme-option="dark" aria-pressed="false">深色</button>
+        </div>
+      </fieldset>
       <fieldset class="map-settings-switches">
         <legend>视野跟随</legend>
         <label>

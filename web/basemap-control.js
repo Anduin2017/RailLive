@@ -55,6 +55,7 @@ function setupBasemaps(layers, scenerySource) {
       if ((map.getLayoutProperty(layer.id,'visibility') ?? 'visible')!==visibility)
         map.setLayoutProperty(layer.id,'visibility',visibility);
     }
+    if (typeof themeControl !== 'undefined') themeControl.applyToMap(map);
   }
 
   function setStatus(message) {
