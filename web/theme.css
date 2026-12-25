@@ -1,0 +1,657 @@
+/* Theme switcher controls (light + dark) and Midnight Dispatch dark palette */
+:root {
+  color-scheme: light;
+}
+
+.theme-icon-sun { display: none; }
+:root[data-theme=dark] .theme-icon-sun { display: block; }
+:root[data-theme=dark] .theme-icon-moon { display: none; }
+
+.theme-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 6px 0 10px;
+}
+.theme-segmented button {
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+}
+.theme-segmented button[aria-pressed=true] {
+  background: #236553;
+  border-color: #236553;
+  color: #fff;
+}
+
+@media (max-width: 420px) {
+  .map-panel-tools { left: 8px; gap: 2px; padding: 3px; }
+  .map-panel-tools button { width: 35px; height: 36px; }
+}
+
+/* ======================== DARK THEME ======================== */
+:root[data-theme=dark] {
+  color-scheme: dark;
+  color: #e5eff5;
+  background: #0d131a;
+}
+
+:root[data-theme=dark] .basemap-switcher,
+:root[data-theme=dark] .map-panel-tools,
+:root[data-theme=dark] .sidebar,
+:root[data-theme=dark] #live-clock,
+:root[data-theme=dark] .station-board-window,
+:root[data-theme=dark] .catalog-dialog {
+  background: #141d26;
+  border-color: #2a3a4a;
+  color: #e5eff5;
+  box-shadow: 0 8px 28px #00000080;
+}
+
+:root[data-theme=dark] .basemap-switcher button {
+  color: #b7c8d4;
+}
+:root[data-theme=dark] .basemap-switcher button:hover {
+  background: #1f2d3b;
+  color: #eef6fb;
+}
+:root[data-theme=dark] .basemap-switcher button[aria-pressed=true],
+:root[data-theme=dark] .map-panel-tools button[aria-expanded=true],
+:root[data-theme=dark] .station-tabs button[aria-pressed=true],
+:root[data-theme=dark] .station-filters button[aria-pressed=true],
+:root[data-theme=dark] .live-playback [aria-pressed=true],
+:root[data-theme=dark] .station-panel-switch button[aria-pressed=true],
+:root[data-theme=dark] .theme-segmented button[aria-pressed=true] {
+  background: #247862;
+  border-color: #2c8f75;
+  color: #f4fbf8;
+}
+
+:root[data-theme=dark] #basemap-status,
+:root[data-theme=dark] #orm-credit {
+  background: #141d26eb;
+  border: 1px solid #2a3a4a;
+  color: #a6bac8;
+}
+:root[data-theme=dark] #orm-credit a {
+  color: #63d4b4;
+}
+
+:root[data-theme=dark] .map-panel-tools button {
+  color: #9ecfc0;
+}
+:root[data-theme=dark] .map-panel-tools button:hover {
+  background: #1f2e3b;
+  color: #e6f5f0;
+}
+
+:root[data-theme=dark] input,
+:root[data-theme=dark] .live-heading input,
+:root[data-theme=dark] .live-playback select,
+:root[data-theme=dark] .stats-filters select {
+  background: #0e151d;
+  border-color: #304254;
+  color: #e5eff5;
+}
+:root[data-theme=dark] input::placeholder {
+  color: #6b8091;
+}
+
+:root[data-theme=dark] button {
+  background: #1c2936;
+  border-color: #2f4254;
+  color: #bfe3d7;
+}
+:root[data-theme=dark] button:hover {
+  background: #253647;
+  color: #eef9f5;
+}
+:root[data-theme=dark] button:focus-visible,
+:root[data-theme=dark] input:focus-visible,
+:root[data-theme=dark] .stats-filters select:focus-visible {
+  outline-color: #55cca9;
+}
+
+:root[data-theme=dark] .searchbox button,
+:root[data-theme=dark] .share-link[data-copied=true] {
+  background: #247862;
+  border-color: #2c8f75;
+  color: #f4fbf8;
+}
+:root[data-theme=dark] .searchbox button:hover {
+  background: #2c8f75;
+}
+
+:root[data-theme=dark] #panel {
+  border-top-color: #253443;
+}
+:root[data-theme=dark] h3,
+:root[data-theme=dark] .line-section-heading,
+:root[data-theme=dark] .about-content h2,
+:root[data-theme=dark] .about-content h3,
+:root[data-theme=dark] .stats-card h3,
+:root[data-theme=dark] .journey-plan h3 {
+  color: #cfe4ec;
+}
+:root[data-theme=dark] p,
+:root[data-theme=dark] .meta,
+:root[data-theme=dark] .result small,
+:root[data-theme=dark] .station-pinyin,
+:root[data-theme=dark] .station-facts dt,
+:root[data-theme=dark] .line-neighbors span,
+:root[data-theme=dark] .station-line-source,
+:root[data-theme=dark] .station-endpoints span,
+:root[data-theme=dark] .line-station-list small,
+:root[data-theme=dark] .line-mileage,
+:root[data-theme=dark] .live-heading label,
+:root[data-theme=dark] .live-ticks,
+:root[data-theme=dark] .board-call-kind,
+:root[data-theme=dark] .board-row small,
+:root[data-theme=dark] .stats-hour-legend,
+:root[data-theme=dark] .stats-hour,
+:root[data-theme=dark] .stats-donut small,
+:root[data-theme=dark] .journey-plan .journey-header span,
+:root[data-theme=dark] .journey-ends,
+:root[data-theme=dark] .journey-stops time,
+:root[data-theme=dark] .journey-stops span,
+:root[data-theme=dark] .about-content {
+  color: #9cb2c0;
+}
+
+:root[data-theme=dark] .result {
+  background: #18232f;
+  border-color: #293949;
+  color: #e5eff5;
+}
+:root[data-theme=dark] .result:hover {
+  background: #213040;
+}
+:root[data-theme=dark] th,
+:root[data-theme=dark] td {
+  border-bottom-color: #243342;
+}
+:root[data-theme=dark] .stop-number {
+  background: #8c5ce0;
+}
+:root[data-theme=dark] .trip-duration,
+:root[data-theme=dark] .stats-summary,
+:root[data-theme=dark] .stats-drilldown,
+:root[data-theme=dark] .about-links {
+  background: #1a2733;
+  color: #c2d7e2;
+}
+:root[data-theme=dark] .trip-duration strong,
+:root[data-theme=dark] .stats-summary strong,
+:root[data-theme=dark] .live-heading strong,
+:root[data-theme=dark] .board-column h3,
+:root[data-theme=dark] .region-status {
+  color: #63d4b4;
+}
+
+:root[data-theme=dark] .station-tabs {
+  background: #101821;
+  border-color: #263544;
+}
+:root[data-theme=dark] .station-facts {
+  background: #18232e;
+  border-color: #263646;
+}
+:root[data-theme=dark] .station-line {
+  background: #18232e;
+  border-color: #283848;
+}
+:root[data-theme=dark] .station-line-link {
+  --line-border: #334556;
+  --line-tint: #1e2c3a;
+  --line-ink: #cddde8;
+}
+:root[data-theme=dark] .station-line-high-speed {
+  --line-border: #6c3a25;
+  --line-tint: #2e1b13;
+  --line-ink: #ffb37c;
+  border-left-color: #e67635;
+}
+:root[data-theme=dark] .station-line-fast {
+  --line-border: #6b5222;
+  --line-tint: #2b2211;
+  --line-ink: #f5ce70;
+  border-left-color: #e09f2b;
+}
+:root[data-theme=dark] .station-line-conventional {
+  --line-border: #2c5b3e;
+  --line-tint: #13281c;
+  --line-ink: #82e39a;
+  border-left-color: #46b563;
+}
+:root[data-theme=dark] .station-call-origin {
+  background: #153629;
+  color: #7ee3b5;
+}
+:root[data-theme=dark] .station-call-through {
+  background: #172d47;
+  color: #8cc4ff;
+}
+:root[data-theme=dark] .station-call-terminal {
+  background: #3b2615;
+  color: #f4be82;
+}
+:root[data-theme=dark] .line-station-list {
+  border-left-color: #6e3d21;
+}
+:root[data-theme=dark] .line-station-list .stop-number {
+  background: #d9641e;
+}
+
+:root[data-theme=dark] .stats-card {
+  background: #18232e;
+  border-color: #273747;
+  --stats-origin: #48b891;
+  --stats-through: #6da4e8;
+  --stats-terminal: #e09a52;
+}
+:root[data-theme=dark] .stats-bar-row,
+:root[data-theme=dark] .stats-hour,
+:root[data-theme=dark] .stats-donut-key {
+  background: none;
+  border-color: transparent;
+  color: #d6e4ed;
+}
+:root[data-theme=dark] .stats-bar-row:hover,
+:root[data-theme=dark] .stats-hour:hover,
+:root[data-theme=dark] .stats-donut-key:hover {
+  background: #213040;
+}
+:root[data-theme=dark] .stats-track,
+:root[data-theme=dark] .stats-donut {
+  background: #233240;
+}
+:root[data-theme=dark] .stats-bar {
+  background: #48b891;
+}
+:root[data-theme=dark] .stats-hour-bars {
+  border-bottom-color: #2c3d4e;
+}
+:root[data-theme=dark] .stats-donut > span {
+  background: #18232e;
+}
+
+:root[data-theme=dark] #live-range {
+  accent-color: #3db895;
+}
+:root[data-theme=dark] #live-now[aria-pressed=true] {
+  background: #c42b3c;
+  border-color: #e04153;
+  color: #fff;
+}
+:root[data-theme=dark] .live-runs {
+  background: #111a23;
+  border-color: #263646;
+}
+:root[data-theme=dark] .live-runs .result[aria-pressed=true] {
+  border-color: #3db895;
+  box-shadow: inset 3px 0 #3db895;
+}
+:root[data-theme=dark] .live-runs small {
+  color: #8cb8a8;
+}
+
+:root[data-theme=dark] .board-column + .board-column {
+  border-left-color: #263646;
+}
+:root[data-theme=dark] .board-clock {
+  background: #1b2a36;
+  color: #a9d4c7;
+}
+:root[data-theme=dark] .board-scheduled {
+  color: #b4d0c7;
+}
+:root[data-theme=dark] .station-live .board-row {
+  background: #192430;
+  border-color: #2a3a4b;
+  color: #e5eff5;
+}
+:root[data-theme=dark] .station-live .board-row:hover {
+  background: #223242;
+}
+:root[data-theme=dark] .board-arrivals .board-row {
+  border-left-color: #46b58d;
+}
+:root[data-theme=dark] .board-countdown {
+  color: #63d4b4;
+}
+:root[data-theme=dark] .board-countdown.imminent {
+  color: #ff9c59;
+}
+
+:root[data-theme=dark] .dwell-badge {
+  background: #131d27f0;
+  border-color: #324456;
+  border-left: 3px solid var(--badge-ink);
+  color: #edf5fa;
+  box-shadow: 0 2px 6px #00000080;
+}
+:root[data-theme=dark] .dwell-badge::before {
+  color: var(--badge-ink);
+}
+
+:root[data-theme=dark] .journey-hero {
+  background: linear-gradient(125deg, #0f2c2c, #194d42);
+  border: 1px solid #2b665966;
+}
+:root[data-theme=dark] .journey-header button {
+  background: transparent;
+  border-color: #6ca699;
+  color: #f0f9f6;
+}
+:root[data-theme=dark] .journey-header button[aria-pressed=true] {
+  background: #d8f0e6;
+  color: #10382e;
+}
+:root[data-theme=dark] .journey-plan {
+  background: #18232e;
+  border-color: #283848;
+}
+:root[data-theme=dark] .journey-track {
+  background: linear-gradient(to right, #3db895 var(--done), #2a3a4a var(--done));
+}
+:root[data-theme=dark] .journey-track i {
+  background: #18232e;
+  border-color: #48b891;
+}
+:root[data-theme=dark] .journey-track::after {
+  border-color: #18232e;
+  background: #48c9a1;
+  box-shadow: 0 0 0 1px #48c9a1;
+}
+:root[data-theme=dark] .journey-stops li:not([hidden]) {
+  border-top-color: #243342;
+}
+:root[data-theme=dark] .journey-stops button {
+  background: transparent;
+  border: 0;
+  color: #e5eff5;
+}
+:root[data-theme=dark] .train-number-change {
+  background: #17382c;
+  color: #7ee3b5;
+}
+:root[data-theme=dark] .journey-stops .upcoming span {
+  color: #63d4b4;
+}
+:root[data-theme=dark] .journey-stops .past :is(time, button, span) {
+  color: #6c8090;
+}
+:root[data-theme=dark] .journey-stops li.parked:not([hidden]) {
+  background: #17342a;
+  box-shadow: inset 3px 0 #3db895;
+}
+:root[data-theme=dark] .journey-stops .parked span {
+  color: #7ee3b5;
+}
+:root[data-theme=dark] .trip-extra {
+  color: #a9c4d1;
+}
+
+:root[data-theme=dark] .loading-indicator::before {
+  border-color: #2a3d4d;
+  border-top-color: #48c9a1;
+}
+:root[data-theme=dark] .about-content a {
+  color: #63d4b4;
+}
+:root[data-theme=dark] #sidebar[data-window=info] .sheet-tools {
+  border-bottom-color: #253443;
+}
+:root[data-theme=dark] #sheet-handle span {
+  background: #53697a;
+}
+:root[data-theme=dark] #sheet-minimize {
+  background: transparent;
+  border: 0;
+  color: #b7c9d6;
+}
+:root[data-theme=dark] #sheet-minimize:hover {
+  background: #233343;
+}
+
+:root[data-theme=dark] .gps-ctrl .gps-locate-button {
+  background: #141d26;
+  color: #9ecfc0;
+}
+:root[data-theme=dark] .gps-ctrl .gps-locate-button:hover {
+  background: #1f2e3b;
+}
+:root[data-theme=dark] .gps-ctrl .gps-locate-button[data-state=located] {
+  background: #18304d;
+  color: #72b6ff;
+}
+:root[data-theme=dark] .gps-ctrl .gps-locate-button[data-state=follow] {
+  background: #2176ff;
+  color: #fff;
+}
+:root[data-theme=dark] .gps-user-dot {
+  border-color: #0d131a;
+}
+:root[data-theme=dark] .gps-status,
+:root[data-theme=dark] .gps-train-pill {
+  background: #141d26f2;
+  border-color: #2c3e50;
+  color: #e5eff5;
+  box-shadow: 0 5px 20px #00000080;
+}
+:root[data-theme=dark] .gps-train-meta {
+  color: #b5c7d4;
+}
+:root[data-theme=dark] .gps-train-open {
+  background: #247862;
+  border-color: #2c8f75;
+}
+:root[data-theme=dark] .gps-train-dismiss {
+  color: #96acb9;
+}
+:root[data-theme=dark] .gps-train-dismiss:hover {
+  background: #223242;
+  color: #fff;
+}
+:root[data-theme=dark] .routing-debug-summary {
+  background: #2d142c;
+  color: #f9b8f0;
+}
+
+/* Catalog dock, dialog, table, chips & settings */
+:root[data-theme=dark] .catalog-dock {
+  background: #0f2924;
+  border-color: #234f44;
+  box-shadow: 0 6px 20px #00000080;
+}
+:root[data-theme=dark] .catalog-dock .catalog-icon {
+  background: rgba(255, 138, 66, 0.22);
+  color: #ffb074;
+  line-height: 1;
+}
+:root[data-theme=dark] .catalog-dock button:nth-child(2) .catalog-icon {
+  background: rgba(182, 134, 255, 0.22);
+  color: #d3b3ff;
+}
+:root[data-theme=dark] .catalog-dock button:nth-child(3) .catalog-icon {
+  background: rgba(62, 206, 148, 0.22);
+  color: #6ce8b6;
+}
+:root[data-theme=dark] #open-map-settings .catalog-icon {
+  background: rgba(148, 182, 206, 0.20);
+  color: #c2d8e8;
+}
+:root[data-theme=dark] #live-toggle .catalog-icon {
+  background: rgba(255, 186, 66, 0.22);
+  color: #ffd073;
+}
+:root[data-theme=dark] .catalog-dialog::backdrop {
+  background: #050a0f99;
+}
+:root[data-theme=dark] .catalog-header {
+  background: #0e2823;
+  border-bottom: 1px solid #1f473e;
+}
+:root[data-theme=dark] .catalog-toolbar {
+  border-bottom-color: #263646;
+}
+:root[data-theme=dark] .catalog-chip {
+  background: #1a2531;
+  border-color: #2c3d4e;
+  color: #bdd1de;
+}
+:root[data-theme=dark] .catalog-chip:hover {
+  background: var(--catalog-tone, #233344);
+}
+:root[data-theme=dark] .catalog-chip[aria-pressed=true] {
+  border-color: var(--catalog-ink, #55cca9);
+  background: var(--catalog-tone, #183a30);
+  color: var(--catalog-ink, #7ee3b5);
+}
+:root[data-theme=dark] .catalog-scroll {
+  background: #121a23;
+}
+:root[data-theme=dark] .catalog-table thead {
+  background: #192531;
+  color: #c5d7e3;
+}
+:root[data-theme=dark] .catalog-table th {
+  border-bottom-color: #2a3b4c;
+}
+:root[data-theme=dark] .catalog-sort-button {
+  background: none;
+  border-color: transparent;
+}
+:root[data-theme=dark] .catalog-sort-button:hover,
+:root[data-theme=dark] .catalog-table th[aria-sort] .catalog-sort-button,
+:root[data-theme=dark] .catalog-help-button:hover,
+:root[data-theme=dark] .catalog-help-button[aria-expanded=true] {
+  background: #233445;
+}
+:root[data-theme=dark] .catalog-sort-arrow {
+  color: #7c93a4;
+}
+:root[data-theme=dark] .catalog-table th[aria-sort] .catalog-sort-arrow,
+:root[data-theme=dark] .catalog-help-button {
+  color: #63d4b4;
+}
+:root[data-theme=dark] .catalog-column-help {
+  background: #16202a;
+  border-color: #304356;
+  color: #d6e4ed;
+  box-shadow: 0 6px 20px #00000090;
+}
+:root[data-theme=dark] .catalog-table tbody tr:nth-child(even) {
+  background: #16202a;
+}
+:root[data-theme=dark] .catalog-table tbody tr:hover,
+:root[data-theme=dark] .catalog-table tbody tr:focus-within {
+  background: #202f3e;
+}
+:root[data-theme=dark] .catalog-row-link {
+  background: var(--catalog-tone, #18362c);
+  color: var(--catalog-ink, #7ce0b7);
+}
+:root[data-theme=dark] .catalog-type {
+  background: var(--catalog-tone, #202d3a);
+  color: var(--catalog-ink, #b5c7d4);
+}
+:root[data-theme=dark] .catalog-tone-high,
+:root[data-theme=dark] .catalog-tone-G { --catalog-tone: #381e15; --catalog-ink: #ffaa75; }
+:root[data-theme=dark] .catalog-tone-fast { --catalog-tone: #362912; --catalog-ink: #f5cd6d; }
+:root[data-theme=dark] .catalog-tone-D { --catalog-tone: #172b45; --catalog-ink: #8cc4ff; }
+:root[data-theme=dark] .catalog-tone-regular,
+:root[data-theme=dark] .catalog-tone-K { --catalog-tone: #143222; --catalog-ink: #7ee39b; }
+:root[data-theme=dark] .catalog-tone-mixed,
+:root[data-theme=dark] .catalog-tone-C { --catalog-tone: #2b1d42; --catalog-ink: #cfa8ff; }
+:root[data-theme=dark] .catalog-tone-link,
+:root[data-theme=dark] .catalog-tone-S { --catalog-tone: #133336; --catalog-ink: #72e0db; }
+:root[data-theme=dark] .catalog-tone-Z { --catalog-tone: #3a1a24; --catalog-ink: #ff9cb0; }
+:root[data-theme=dark] .catalog-tone-T { --catalog-tone: #382814; --catalog-ink: #f7c77a; }
+:root[data-theme=dark] .catalog-tone-Y { --catalog-tone: #262f18; --catalog-ink: #c6e088; }
+:root[data-theme=dark] .catalog-missing {
+  color: #6e8394;
+}
+:root[data-theme=dark] .catalog-footer {
+  border-top-color: #263646;
+  color: #9cb2c0;
+}
+@media (max-width: 650px) {
+  :root[data-theme=dark] .catalog-table :is(td, th):first-child { border-right-color: #263646; }
+  :root[data-theme=dark] .catalog-table th:first-child { background: #192531; }
+  :root[data-theme=dark] .catalog-table td:first-child { background: #121a23; }
+  :root[data-theme=dark] .catalog-table tr:nth-child(even) td:first-child { background: #16202a; }
+  :root[data-theme=dark] .catalog-table tr:hover td:first-child,
+  :root[data-theme=dark] .catalog-table tr:focus-within td:first-child { background: #202f3e; }
+}
+
+:root[data-theme=dark] .map-settings-switches {
+  border-color: #28394a;
+}
+:root[data-theme=dark] .map-settings-switches legend {
+  color: #9ec0ce;
+}
+:root[data-theme=dark] .map-settings-switches label + label {
+  border-top-color: #233240;
+}
+:root[data-theme=dark] .map-settings-switches input {
+  background: #233240;
+  border-color: #364b5f;
+}
+:root[data-theme=dark] .map-settings-switches input::after {
+  background: #dce8f0;
+}
+:root[data-theme=dark] .map-settings-switches input:checked {
+  background: #247862;
+  border-color: #34a687;
+}
+
+/* Mapbox GL built-in controls & popups */
+:root[data-theme=dark] .mapboxgl-ctrl-group {
+  background: #141d26;
+  border: 1px solid #2a3a4a;
+  box-shadow: 0 3px 12px #00000075;
+}
+:root[data-theme=dark] .mapboxgl-ctrl-group button + button {
+  border-top-color: #2a3a4a;
+}
+:root[data-theme=dark] .mapboxgl-ctrl-group button:not(.gps-locate-button):hover {
+  background: #1f2e3b;
+}
+:root[data-theme=dark] .mapboxgl-ctrl-group button .mapboxgl-ctrl-icon {
+  filter: invert(0.88) hue-rotate(180deg);
+}
+:root[data-theme=dark] .mapboxgl-ctrl-scale {
+  background: #141d26d9;
+  border-color: #829bb0;
+  color: #d6e4ed;
+}
+:root[data-theme=dark] .mapboxgl-ctrl-attrib {
+  background: #141d26d9;
+  color: #9cb2c0;
+}
+:root[data-theme=dark] .mapboxgl-ctrl-attrib a {
+  color: #63d4b4;
+}
+:root[data-theme=dark] .mapboxgl-ctrl-attrib.mapboxgl-compact {
+  background-color: #141d26e6;
+  border: 1px solid #2a3a4a;
+}
+:root[data-theme=dark] .mapboxgl-ctrl-attrib-button {
+  background-color: transparent;
+  filter: invert(0.86);
+}
+:root[data-theme=dark] .mapboxgl-popup-content {
+  background: #16202a;
+  color: #e5eff5;
+  border: 1px solid #2c3e50;
+  box-shadow: 0 6px 20px #00000080;
+}
+:root[data-theme=dark] .mapboxgl-popup-tip {
+  border-top-color: #16202a;
+  border-bottom-color: #16202a;
+}
+:root[data-theme=dark] .mapboxgl-popup-close-button {
+  color: #9cb2c0;
+}
