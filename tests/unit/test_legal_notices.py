@@ -59,6 +59,18 @@ class LegalNoticesTest(unittest.TestCase):
             self.assertNotIn('collect_cnrail', src)
             self.assertIn('cnrail_common', src)
 
+    def test_seo_footer_and_about_privacy_notice(self):
+        index_html = (ROOT / 'web/index.html').read_text(encoding='utf-8')
+        self.assertIn('隐私说明', index_html)
+        self.assertIn('不设第三方统计追踪', index_html)
+        self.assertIn('不向服务器上传个人位置信息', index_html)
+
+        seo_pages = (ROOT / 'backend/seo_pages.py').read_text(encoding='utf-8')
+        self.assertIn('中国国家铁路集团有限公司', seo_pages)
+        self.assertIn('THIRD_PARTY.md', seo_pages)
+        self.assertIn('https://github.com/Anduin2017/RailLive/issues', seo_pages)
+        self.assertNotIn('aiursoft.com', seo_pages.lower())
+
 
 if __name__ == '__main__':
     unittest.main()
