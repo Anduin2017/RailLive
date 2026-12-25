@@ -381,7 +381,7 @@ td.lead a,
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0d131a;
     --surface: #141d26;
     --surface-soft: #1b2834;
@@ -395,59 +395,129 @@ td.lead a,
     --regular: #7fc4e8;
   }
 
-  .topbar {
+  :root:not([data-theme="light"]) .topbar {
     background: #0e2823;
     border-bottom-color: #1d443b;
   }
 
-  .hero {
+  :root:not([data-theme="light"]) .hero {
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
   }
 
-  .badge-high {
+  :root:not([data-theme="light"]) .badge-high {
     background: #351c18;
     border-color: #66352c;
   }
 
-  .badge-fast,
-  .badge-mixed {
+  :root:not([data-theme="light"]) .badge-fast,
+  :root:not([data-theme="light"]) .badge-mixed {
     background: #332512;
     border-color: #614621;
   }
 
-  .badge-regular {
+  :root:not([data-theme="light"]) .badge-regular {
     background: #142a38;
     border-color: #28516b;
   }
 
-  .cta-button {
+  :root:not([data-theme="light"]) .cta-button {
     background: #247862;
     color: #f4fbf8;
   }
 
-  .cta-button:hover {
+  :root:not([data-theme="light"]) .cta-button:hover {
     background: #2d9177;
   }
 
-  th,
-  td {
+  :root:not([data-theme="light"]) th,
+  :root:not([data-theme="light"]) td {
     border-bottom-color: #21303e;
   }
 
-  th {
+  :root:not([data-theme="light"]) th {
     background: #192531;
   }
 
-  tbody tr:hover {
+  :root:not([data-theme="light"]) tbody tr:hover {
     background: #1b2733;
   }
 
-  .station-item {
+  :root:not([data-theme="light"]) .station-item {
     background: #18232e;
     border-color: #263646;
   }
 
-  .footer {
+  :root:not([data-theme="light"]) .footer {
     background: #101821;
   }
+}
+
+:root[data-theme="dark"] {
+  --bg: #0d131a;
+  --surface: #141d26;
+  --surface-soft: #1b2834;
+  --ink: #e5eff5;
+  --muted: #98aebc;
+  --border: #283848;
+  --brand: #55cca9;
+  --brand-dark: #7de0c2;
+  --hsr: #ff8e7a;
+  --fast: #f4be72;
+  --regular: #7fc4e8;
+}
+
+:root[data-theme="dark"] .topbar {
+  background: #0e2823;
+  border-bottom-color: #1d443b;
+}
+
+:root[data-theme="dark"] .hero {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme="dark"] .badge-high {
+  background: #351c18;
+  border-color: #66352c;
+}
+
+:root[data-theme="dark"] .badge-fast,
+:root[data-theme="dark"] .badge-mixed {
+  background: #332512;
+  border-color: #614621;
+}
+
+:root[data-theme="dark"] .badge-regular {
+  background: #142a38;
+  border-color: #28516b;
+}
+
+:root[data-theme="dark"] .cta-button {
+  background: #247862;
+  color: #f4fbf8;
+}
+
+:root[data-theme="dark"] .cta-button:hover {
+  background: #2d9177;
+}
+
+:root[data-theme="dark"] th,
+:root[data-theme="dark"] td {
+  border-bottom-color: #21303e;
+}
+
+:root[data-theme="dark"] th {
+  background: #192531;
+}
+
+:root[data-theme="dark"] tbody tr:hover {
+  background: #1b2733;
+}
+
+:root[data-theme="dark"] .station-item {
+  background: #18232e;
+  border-color: #263646;
+}
+
+:root[data-theme="dark"] .footer {
+  background: #101821;
 }

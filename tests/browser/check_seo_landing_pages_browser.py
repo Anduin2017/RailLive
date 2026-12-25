@@ -117,6 +117,10 @@ async def check_funnel(ev, wait):
       const topbarBg = getComputedStyle(document.querySelector('.topbar')).backgroundColor;
       const trainLinks = document.querySelectorAll('a[href^="../?train="]');
       const lineLinks = document.querySelectorAll('a[href^="../lines/"]');
+      const factsText = document.querySelector('.facts')?.textContent || '';
+      const lineRows = Array.from(document.querySelectorAll('table')[0]?.querySelectorAll('tbody tr') || []).map(tr =>
+        Array.from(tr.querySelectorAll('td')).slice(0, 2).map(td => td.textContent.trim())
+      );
       return {
         title: document.title,
         canonical: document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '',
@@ -125,6 +129,8 @@ async def check_funnel(ev, wait):
         hasGeo: Boolean(stationNode?.geo?.latitude && stationNode?.geo?.longitude),
         trainLinkCount: trainLinks.length,
         lineLinkCount: lineLinks.length,
+        factsText,
+        lineRows,
         ctaHref: document.querySelector('.cta-button')?.getAttribute('href') || '',
       };
     })()""")
@@ -135,7 +141,18 @@ async def check_funnel(ev, wait):
     assert st_check['hasGeo'], 'Reference station AOH should expose GeoCoordinates in TrainStation JSON-LD'
     assert 15 <= st_check['trainLinkCount'] <= 24, st_check['trainLinkCount']
     assert st_check['lineLinkCount'] >= 2, st_check['lineLinkCount']
+    assert '普速 0' in st_check['factsText'], f"AOH should not miscount Dec-28 HSR T/K as conventional: {st_check['factsText']}"
+    row_by_line = dict(st_check['lineRows'])
+    assert row_by_line.get('京沪高速线') == '高速铁路', f"Unexpected line railType on AOH SEO page: {st_check['lineRows']}"
     assert st_check['ctaHref'].startswith('../?station=')
+
+    # 4b. Verify manual Dark Theme preference from localStorage applies cleanly on SEO landing pages
+    await ev("localStorage.setItem('rails.theme', 'dark'); location.reload()")
+    await wait("document.documentElement.dataset.theme === 'dark' && document.querySelector('h1')?.textContent.includes('上海虹桥站')")
+    dark_seo = await ev("({bg: getComputedStyle(document.documentElement).backgroundColor, topbar: getComputedStyle(document.querySelector('.topbar')).backgroundColor})")
+    assert dark_seo['bg'] == 'rgb(13, 19, 26)' and dark_seo['topbar'] == 'rgb(14, 40, 35)', dark_seo
+    await ev("localStorage.removeItem('rails.theme'); location.reload()")
+    await wait("!document.documentElement.dataset.theme && document.querySelector('h1')?.textContent.includes('上海虹桥站')")
 
     # 5. Click CTA button on /stations/AOH.html -> interactive map opens directly on 上海虹桥!
     await ev("document.querySelector('.cta-button').click()")

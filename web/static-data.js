@@ -170,8 +170,9 @@ window.staticRailData = (() => {
     const rows=await table('catalog/'+kind);
     const term=(params.get('q') || '').trim().slice(0,80).toLowerCase();
     const tags=params.getAll('tag'), multi=params.get('multi')==='1';
-    const field=params.get('sort') || (kind==='stations'?'total':'name');
-    const desc=(params.get('order') || (kind==='stations' && field==='total'?'desc':'asc'))==='desc';
+    const field=params.get('sort') || (kind==='stations'?'total':kind==='lines'?'stations':'name');
+    const defaultDesc=(kind==='stations' && field==='total') || (kind==='lines' && field==='stations');
+    const desc=(params.get('order') || (defaultDesc?'desc':'asc'))==='desc';
     const selected=rows.filter(row=>{
       if (term && !names(row).some(s=>s.includes(term))) return false;
       if (kind==='stations') return (!multi || row.lines>=2) && (!tags.length || tags.some(t=>row[t]));

@@ -1002,7 +1002,7 @@ async function start() {
   const railwayLabels = railwayLayers.filter(layer => layer.type === 'symbol').map(layer => layer.id);
   const railwayTracks = railwayLayers.filter(layer => layer.type === 'line').map(layer => layer.id);
   const siteRoot = new URL('.', document.baseURI).href;
-  const localAsset = path => siteRoot + path.replace(/^\//, '');
+  const localAsset = path => /^https?:\/\//i.test(path) ? path : siteRoot + path.replace(/^\//, '');
   style.sprite = localAsset(style.sprite);
   style.glyphs = localAsset(style.glyphs);
   for (const source of Object.values(style.sources)) {
