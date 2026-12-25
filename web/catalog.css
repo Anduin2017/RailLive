@@ -5,7 +5,7 @@
 .catalog-icon{display:grid;place-items:center;width:17px;height:17px;border-radius:4px;font-size:12px;background:#ffedd9;color:#944916}
 .catalog-dock button:nth-child(2) .catalog-icon{background:#eae1f7;color:#6841a0}
 .catalog-dock button:nth-child(3) .catalog-icon{background:#d8eee2;color:#226651}
-.catalog-dialog{position:fixed;inset:auto 17px 76px auto;margin:0;padding:0;width:min(1100px,calc(100% - 34px));max-width:none;max-height:none;height:min(670px,calc(100dvh - 94px));border:1px solid #a9bfb2;border-radius:13px;background:#fdfdf9;color:#1c2b32;box-shadow:0 18px 58px #1c372855;overflow:hidden}
+.catalog-dialog{position:fixed;inset:0;margin:auto;padding:0;width:min(1100px,calc(100% - 34px));max-width:none;max-height:calc(100dvh - 32px);height:min(670px,calc(100dvh - 32px));border:1px solid #a9bfb2;border-radius:13px;background:#fdfdf9;color:#1c2b32;box-shadow:0 18px 58px #1c372855;overflow:hidden}
 .catalog-dialog::backdrop{background:#162d2338}
 .catalog-frame{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;height:100%}
 .catalog-header{display:flex;align-items:center;gap:14px;padding:10px 13px;background:#153b32;color:#f0f8f3}
@@ -68,7 +68,8 @@
 .catalog-pagination button:disabled{opacity:.55;cursor:default}
 .catalog-back{display:table;margin:0 0 5px;font-size:12px}
 @media(max-width:650px){
-  .catalog-dialog{inset:auto 6px 68px auto;width:calc(100% - 12px);height:calc(100dvh - 82px)}
+  .catalog-dialog{inset:0;margin:auto;width:calc(100% - 16px);height:calc(100dvh - 24px);max-height:calc(100dvh - 24px)}
+  .catalog-dialog.map-settings{height:fit-content}
   .catalog-header{gap:5px;padding:8px}
   .catalog-header h2{font-size:13px}
   .catalog-tabs button{padding:4px}
@@ -84,7 +85,7 @@
   .catalog-table tr:hover td:first-child,.catalog-table tr:focus-within td:first-child{background:#e6f0e8}
 }
 #open-map-settings .catalog-icon{background:#e9eef2;color:#3f5a6b}
-.map-settings{width:min(350px,calc(100% - 34px));height:auto}
+.map-settings{width:min(360px,calc(100% - 24px));height:fit-content;max-height:calc(100dvh - 24px);overflow:auto}
 .map-settings form{margin:0;padding:0}
 .map-settings-switches{margin:12px;padding:4px 9px 0;border:1px solid #d4e2d8;border-radius:8px}
 .map-settings-switches legend{padding:0 5px;color:#455d51;font-size:12px;font-weight:600}

@@ -487,7 +487,10 @@
   color: #ffd073;
 }
 :root[data-theme=dark] .catalog-dialog::backdrop {
-  background: #050a0f99;
+  background: #050a0fb0;
+}
+:root[data-theme=dark] .train-color-legend span::before {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.34);
 }
 :root[data-theme=dark] .catalog-header {
   background: #0e2823;
