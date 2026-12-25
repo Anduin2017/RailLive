@@ -1,12 +1,22 @@
-"""Measure station axes against the packaged railway map in projected tile space."""
+"""Measure station axes, daily hub tiers, and unified precise station GeoJSON."""
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
+import gzip
 import hashlib
 import sqlite3
 import json
 import math
 
-from index_rail_map import ROOT, _named_features, tile_coordinate
+from index_rail_map import (
+    ROOT,
+    _named_features,
+    coordinate,
+    fields,
+    packed,
+    tile_coordinate,
+    tile_paths,
+    to_map_coordinates,
+)
 
 
 def platform_axis(seed, nearby, x, y):
@@ -162,13 +172,197 @@ def write_atlas(folder, sizes):
     (folder/'platforms.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="320" viewBox="0 0 680 160">'+''.join(sprites)+'</svg>')
 
 
+def _decode_mvt_value(blob):
+    for key, value in fields(blob):
+        if key == 1:
+            return value.decode("utf-8", "replace")
+        if key in (4, 5):
+            return value
+        if key == 6:
+            return (value >> 1) ^ -(value & 1)
+        if key == 7:
+            return bool(value)
+    return None
+
+
+def extract_tile_station_pois(tiles_z8_dir):
+    """Extract all railpoi0/railpoi1 station metadata and fallback coordinates from z=8 tiles."""
+    by_kid = {}
+    if not tiles_z8_dir.is_dir():
+        return by_kid
+    for path in sorted(tiles_z8_dir.glob("*/*.pbf")):
+        tile_x, tile_y = int(path.parent.name), int(path.stem)
+        raw = path.read_bytes()
+        if raw.startswith(b"\x1f\x8b"):
+            raw = gzip.decompress(raw)
+        for tag, layer_blob in fields(raw):
+            if tag != 3:
+                continue
+            parts = defaultdict(list)
+            for key, value in fields(layer_blob):
+                parts[key].append(value)
+            lname = parts[1][0].decode("utf-8") if parts[1] else ""
+            if lname not in ("railpoi0", "railpoi1"):
+                continue
+            group = 0 if lname == "railpoi0" else 1
+            keys = [k.decode("utf-8") for k in parts[3]]
+            values = [_decode_mvt_value(blob) for blob in parts[4]]
+            extent = parts[5][0] if parts[5] else 4096
+            for feature_blob in parts[2]:
+                attrs = dict(fields(feature_blob))
+                tags = iter(packed(attrs.get(2, b"")))
+                props = {keys[k]: values[v] for k, v in zip(tags, tags)}
+                name = props.get("name:zh")
+                kid = props.get("kid")
+                if not name or not kid or 4 not in attrs:
+                    continue
+                pts = list(tile_paths(attrs[4], tile_x, tile_y, extent))
+                if not pts or not pts[0]:
+                    continue
+                lon, lat = coordinate(*pts[0][0])
+                level = props.get("level")
+                if not isinstance(level, int):
+                    level = 100 if group == 0 else 408
+                candidate = {
+                    "kid": str(kid),
+                    "name": str(name),
+                    "type": str(props.get("type") or ("S1" if group == 0 else "S4")),
+                    "level": level,
+                    "anchor": str(props.get("anchor") or "R"),
+                    "group": group,
+                    "coord": (lon, lat),
+                }
+                prev = by_kid.get(candidate["kid"])
+                if prev is None or (candidate["group"], candidate["level"]) < (prev["group"], prev["level"]):
+                    by_kid[candidate["kid"]] = candidate
+    return by_kid
+
+
+def _choose_anchor(lon, lat, occupied):
+    """Place a rescued station label away from its nearest neighbouring station within ~3 km."""
+    best_d2 = 0.03 * 0.03
+    nearest = None
+    for ox, oy in occupied:
+        dx, dy = lon - ox, lat - oy
+        d2 = dx * dx + dy * dy
+        if 1e-12 < d2 < best_d2:
+            best_d2 = d2
+            nearest = (dx, dy)
+    if nearest is None:
+        return "R"
+    dx, dy = nearest
+    if abs(dx) >= abs(dy):
+        return "R" if dx >= 0 else "L"
+    return "T" if dy >= 0 else "B"
+
+
+def build_stations_geojson(graph, db, tiles_z8_dir):
+    """Build the unified meter-level station GeoJSON covering all z=8 POIs + rescued active stops."""
+    tile_pois = extract_tile_station_pois(tiles_z8_dir)
+    features = []
+    emitted_kids = set()
+    emitted_by_name = defaultdict(list)
+    occupied_coords = []
+    upgraded_coords = 0
+
+    for kid, meta in tile_pois.items():
+        pos = graph.position(kid) if kid in graph.pois else None
+        if pos:
+            lon, lat = pos
+            upgraded_coords += 1
+        else:
+            lon, lat = meta["coord"]
+        lon_r, lat_r = round(lon, 6), round(lat, 6)
+        emitted_kids.add(kid)
+        emitted_by_name[meta["name"]].append((lon_r, lat_r))
+        occupied_coords.append((lon_r, lat_r))
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [lon_r, lat_r]},
+            "properties": {
+                "kid": kid,
+                "name:zh": meta["name"],
+                "type": meta["type"],
+                "level": meta["level"],
+                "anchor": meta["anchor"],
+                "group": meta["group"],
+            },
+        })
+
+    active_rows = db.execute("""
+        SELECT s.id, s.name, s.lon, s.lat, COUNT(t.trip) AS calls
+        FROM stops s
+        JOIN times t ON t.station = s.id
+        GROUP BY s.id
+        ORDER BY calls DESC, s.id
+    """).fetchall()
+
+    rescued_count = 0
+    for code, name, gtfs_lon, gtfs_lat, calls in active_rows:
+        kid = graph.kid_for.get(code)
+        station_key = kid or code
+        if station_key in emitted_kids:
+            continue
+        pos = graph.position(kid) if kid and kid in graph.pois else None
+        if pos:
+            lon, lat = pos
+        elif gtfs_lon is not None and gtfs_lat is not None:
+            lon, lat = to_map_coordinates(gtfs_lon, gtfs_lat)
+        else:
+            continue
+        lon_r, lat_r = round(lon, 6), round(lat, 6)
+        # Skip if an identical station name already exists right at this location.
+        if any(math.hypot(lon_r - ox, lat_r - oy) < 0.005 for ox, oy in emitted_by_name.get(name, ())):
+            continue
+        anchor = _choose_anchor(lon_r, lat_r, occupied_coords)
+        stype = "S2" if calls >= 120 else "S4"
+        level = 350 if calls >= 150 else (400 if calls >= 50 else 450)
+        emitted_kids.add(station_key)
+        emitted_by_name[name].append((lon_r, lat_r))
+        occupied_coords.append((lon_r, lat_r))
+        rescued_count += 1
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [lon_r, lat_r]},
+            "properties": {
+                "kid": station_key,
+                "name:zh": name,
+                "type": stype,
+                "level": level,
+                "anchor": anchor,
+                "group": 2,
+            },
+        })
+
+    features.sort(key=lambda f: (f["properties"]["group"], f["properties"]["level"], f["properties"]["kid"]))
+    stats = {
+        "total": len(features),
+        "hubs": sum(1 for f in features if f["properties"]["group"] == 0),
+        "regional": sum(1 for f in features if f["properties"]["group"] == 1),
+        "rescued": rescued_count,
+        "upgradedCoords": upgraded_coords,
+    }
+    return {"type": "FeatureCollection", "features": features}, stats
+
+
 if __name__ == '__main__':
     from server import GRAPH, DB
     folder = ROOT/'map/station-symbols'
     folder.mkdir(exist_ok=True)
     with sqlite3.connect(DB) as db:
         days = build_sizes(GRAPH,db,folder)
+        stations_fc, station_stats = build_stations_geojson(GRAPH, db, ROOT/'map/tiles/8')
     manifest = dict(axes=build_axes(GRAPH),days=days,
                     sizes=[[round(62+12*t/16),round(10+24*t/16)] for t in range(17)])
     write_atlas(folder, manifest['sizes'])
     (folder/'index.json').write_text(json.dumps(manifest,separators=(',',':')))
+    (folder/'stations.geojson').write_text(
+        json.dumps(stations_fc, ensure_ascii=False, separators=(',', ':')),
+        encoding='utf-8',
+    )
+    print(
+        f"Stations GeoJSON: {station_stats['total']:,} total "
+        f"({station_stats['hubs']} hubs, {station_stats['regional']:,} regional, "
+        f"{station_stats['rescued']} rescued active stops; "
+        f"{station_stats['upgradedCoords']:,} upgraded to precise coordinates)"
+    )

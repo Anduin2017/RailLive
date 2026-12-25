@@ -5,7 +5,8 @@ from browser_driver import drive
 
 
 async def check(ev, wait):
-    await ev("liveTimeline.jump(liveTimeline.midnight('2026-11-19')+36000000)")
+    # Sample 04:00 on 2026-11-19 so the daily hub tier is active without departing train label halos over Beijing South.
+    await ev("liveTimeline.jump(liveTimeline.midnight('2026-11-19')+14400000)")
     for center,stations in [
         ([114.602,34.083],[['定远',155],['定远东',42]]),
         ([113.1128,41.457076],[['北京南',53]]),
@@ -61,7 +62,19 @@ async def check(ev, wait):
         assert await ev("map.project(before).dist(map.project(focusSuzhou().geometry.coordinates))<0.5")
         await ev("clearMapSelection()")
         await wait("map.loaded() && baseSuzhou() && !focusSuzhou()")
-    print('Passed Beijing and Dingyuan rendered station axes, selected station and daily hub dimensions.')
+    # Verify legacy openmaptiles railway POI source is retired and rescued high-zoom stations (e.g. 番禺) render & select cleanly.
+    assert await ev("!map.getSource('openmaptiles') && Boolean(map.getSource('stations'))")
+    await ev("""clearMapSelection();
+      window.panyuPos=null;
+      get('/api/station/PYA').then(st=>{window.panyuPos=st.mapPosition; map.jumpTo({center:st.mapPosition,zoom:13});});""")
+    await wait("""window.panyuPos && map.loaded() &&
+      map.queryRenderedFeatures({layers:['station-pax-sub-LT']}).some(f=>f.properties['name:zh']==='番禺') &&
+      map.queryRenderedFeatures({layers:['station-pax-sub-LT-name']}).some(f=>f.properties['name:zh']==='番禺')""")
+    await ev("void showStation('PYA', false)")
+    await wait("panel.querySelector('h2')?.textContent==='番禺' && map.queryRenderedFeatures({layers:['selected-station-ring']}).some(f=>f.properties.name==='番禺')")
+    await ev("clearMapSelection()")
+    await wait("map.queryRenderedFeatures({layers:['station-pax-sub-LT']}).some(f=>f.properties['name:zh']==='番禺')")
+    print('Passed Beijing, Dingyuan, Suzhou, and rescued Panyu unified precise station symbols.')
 
 
 asyncio.run(drive(sys.argv[1],check))

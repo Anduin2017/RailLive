@@ -81,7 +81,7 @@ process.stdout.write(JSON.stringify({layers: Object.keys(theme.DARK_MAP_PAINT).l
             'osm_rail_hsr_low', 'osm_rail_hsr_tunnel', 'osm_rail_hsr_surface',
             'osm_subway_text', 'osm_rail_r2_text', 'osm_rail_r_text', 'osm_rail_rr_text', 'osm_rail_hsr_text',
             'rail-detail-track', 'rail-detail-name', 'rail-detail-junction', 'rail-detail-label',
-            'station-pax-245-LT-name', 'station-pax-01-LT-name', 'selected-station-name',
+            'station-pax-sub-LT-name', 'station-pax-245-LT-name', 'station-pax-mid-LT-name', 'station-pax-01-LT-name', 'selected-station-name',
             'trip-line', 'trip-estimate', 'trip-stop', 'trip-stop-name',
             'region-dot', 'region-label', 'selected-train-caption',
             'gps-accuracy-fill', 'gps-accuracy-line',
