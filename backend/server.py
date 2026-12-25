@@ -450,13 +450,17 @@ class Handler(SimpleHTTPRequestHandler):
                         if trip_id in multi:
                             item["numbers"] = multi[trip_id]
                         trains.append(item)
+            upper_term = term.upper()
             stations = [dict(row) for row in db.execute(
-                "SELECT * FROM stops WHERE instr(name, ?) ORDER BY name != ?, length(name), name LIMIT 30",
-                (term, term))]
+                "SELECT * FROM stops WHERE instr(name, ?) OR upper(id) = ? "
+                "ORDER BY (upper(id) != ? AND name != ?), length(name), name LIMIT 30",
+                (term, upper_term, upper_term, term))]
             for stop in stations:
                 annotate_position(stop,stop["id"])
             stations.extend(row for row in GRAPH.searchable if term in row["name"])
-            stations.sort(key=lambda row:(row["name"]!=term,len(row["name"]),row["name"],bool(row.get("sourceOnly")),row["id"]))
+            stations.sort(key=lambda row:(
+                (bool(row.get("sourceOnly")) or str(row["id"]).upper() != upper_term) and row["name"] != term,
+                len(row["name"]),row["name"],bool(row.get("sourceOnly")),row["id"]))
             stations = stations[:30]
             lines = []
             if params.get("scope") != ["station"]:

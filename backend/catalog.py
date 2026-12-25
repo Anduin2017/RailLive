@@ -230,7 +230,8 @@ def make_catalog(database_path, original, facts, mapped_names, rail_type, graph)
                                 (osm_snapshot.st_ino, osm_snapshot.st_mtime_ns) if osm_snapshot else None))
 
         def names(row):
-            return tuple(name.casefold() for name in (row["name"], *row.get("aliases", ())))
+            extra = (row["code"],) if row.get("code") else ()
+            return tuple(name.casefold() for name in (row["name"], *row.get("aliases", ()), *extra))
 
         def matches(row):
             if term and not any(term in name for name in names(row)):

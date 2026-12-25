@@ -1025,6 +1025,18 @@ async function start() {
   new ResizeObserver(() => map.resize()).observe(map.getContainer());
   map.addControl(new mapboxgl.NavigationControl({showCompass: false}), 'top-right');
   map.addControl(gpsLocate.control, 'top-right');
+  const syncTopRightClear = () => {
+    let bottom = 68;
+    for (const node of document.querySelectorAll('.basemap-control, .mapboxgl-ctrl-top-right')) {
+      const rect = node.getBoundingClientRect();
+      if (rect.height > 0) bottom = Math.max(bottom, Math.ceil(rect.bottom) + 10);
+    }
+    document.body.style.setProperty('--top-right-clear', bottom + 'px');
+  };
+  const topRightObserver = new ResizeObserver(syncTopRightClear);
+  for (const node of document.querySelectorAll('.basemap-control, .mapboxgl-ctrl-top-right')) topRightObserver.observe(node);
+  window.addEventListener('resize', syncTopRightClear);
+  syncTopRightClear();
   map.addControl(new mapboxgl.ScaleControl({unit: 'metric'}));
   map.addControl(new mapboxgl.AttributionControl({
     customAttribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · 底图与站线 <a href="https://cnrail.geogv.org/zhcn/">中国铁路地图 / CC BY-SA 4.0</a> · 时刻表 <a href="https://github.com/wensimehrp/chinese-railway-gtfs">中国铁路 GTFS / CC BY 4.0</a>'

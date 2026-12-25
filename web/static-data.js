@@ -114,7 +114,7 @@ window.staticRailData = (() => {
     }
     return 0;
   }
-  const names = row => [row.name, ...(row.aliases || [])].map(s => s.toLowerCase());
+  const names = row => [row.name, ...(row.aliases || []), ...(row.code ? [row.code] : [])].map(s => s.toLowerCase());
   function lineRank(row, term) {
     return names(row).filter(s=>s.includes(term))
       .map(s=>[s!==term,!s.startsWith(term),Array.from(s).length,s]).sort(tuple)[0];
@@ -139,11 +139,13 @@ window.staticRailData = (() => {
       /^[a-z0-9]+(?:\/[a-z0-9]+)*$/i.test(q) ? table('search-trains') : [], table('search-stations'),
       params.get('scope') === 'station' ? [] : table('catalog/lines')
     ]);
+    const isStationCode = s => !s.sourceOnly && s.id.toUpperCase() === upper;
+    const stationRank = s => [!isStationCode(s) && s.name !== q, s.name.length, s.name, !!s.sourceOnly, s.id];
     return {
       trains:trains.map(t=>({t,rank:trainRank(t,upper)})).filter(x=>x.rank)
         .sort((a,b)=>tuple(a.rank,b.rank)).slice(0,80).map(x=>x.t),
-      stations:stations.filter(s=>s.name.includes(q)).sort((a,b)=>
-        tuple([a.name!==q,a.name.length,a.name,!!a.sourceOnly,a.id],[b.name!==q,b.name.length,b.name,!!b.sourceOnly,b.id])).slice(0,30),
+      stations:stations.filter(s=>s.name.includes(q) || isStationCode(s))
+        .sort((a,b)=>tuple(stationRank(a),stationRank(b))).slice(0,30),
       lines:lines.filter(r=>names(r).some(s=>s.includes(term))).sort((a,b)=>tuple(lineRank(a,term),lineRank(b,term))).slice(0,20)
         .map(({id,name,aliases,origin,destination})=>({id,name,aliases,origin,destination}))
     };
