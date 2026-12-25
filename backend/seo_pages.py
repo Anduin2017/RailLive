@@ -286,7 +286,7 @@ def render_shell(
         "</main>\n"
         '<footer class="footer"><div class="footer-inner">'
         f"<p>{snapshot_note}本项目为个人非商业开源技术实验，与中国国家铁路集团有限公司及铁路 12306 无任何关联；数据基于时刻表与路网资料推演，仅供铁路研究与一般性参考，实际开行与正晚点请以车站公告及铁路 12306 为准。</p>"
-        f'<p><a href="{h(root_prefix)}">返回实时地图</a> · <a href="{h(root_prefix)}directory/">全国主要铁路线路与客运枢纽站目录</a> · <a href="{h(root_prefix)}THIRD_PARTY.md">数据来源与许可</a> · <a target="_blank" rel="noopener" href="https://github.com/Anduin2017/RailLive/issues">版权与数据撤下</a></p>'
+        f'<p><a href="{h(root_prefix)}">返回实时地图</a> · <a href="{h(root_prefix)}directory/">全国主要铁路线路与客运枢纽站目录</a> · <a target="_blank" rel="noopener" href="https://github.com/Anduin2017/RailLive/blob/master/THIRD_PARTY.md">数据来源与许可</a> · <a target="_blank" rel="noopener" href="https://github.com/Anduin2017/RailLive/issues">版权与数据撤下</a></p>'
         "</div></footer>\n</body>\n</html>\n"
     )
 
