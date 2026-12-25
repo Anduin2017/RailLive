@@ -1,5 +1,6 @@
 """Regression checks for legal attribution, dual-license boundaries, and disclaimers."""
 from pathlib import Path
+import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,6 +34,30 @@ class LegalNoticesTest(unittest.TestCase):
 
         app_js = (ROOT / 'web/app.js').read_text(encoding='utf-8')
         self.assertIn('CC BY-SA 4.0', app_js)
+
+    def test_public_repo_excludes_third_party_raw_snapshots_and_scrapers(self):
+        tracked = subprocess.run(
+            ['git', 'ls-files', 'inputs/raw'],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        self.assertEqual(tracked, '', 'Third-party inputs/raw must not be tracked in the public repo')
+        self.assertFalse((ROOT / 'tools/snapshot/collect_cnrail.py').exists(), 'Upstream scraper must not live in the public repo')
+        self.assertFalse((ROOT / 'tools/snapshot/download_map.py').exists(), 'Upstream tile downloader must not live in the public repo')
+
+        gitignore = (ROOT / '.gitignore').read_text(encoding='utf-8')
+        self.assertIn('/inputs/raw/', gitignore)
+
+        common_src = (ROOT / 'tools/snapshot/cnrail_common.py').read_text(encoding='utf-8')
+        self.assertNotIn('urllib', common_src)
+        self.assertNotIn('urlopen', common_src)
+
+        for rel in ('tools/snapshot/build_cnrail.py', 'tools/snapshot/audit_cnrail.py'):
+            src = (ROOT / rel).read_text(encoding='utf-8')
+            self.assertNotIn('collect_cnrail', src)
+            self.assertIn('cnrail_common', src)
 
 
 if __name__ == '__main__':

@@ -7,7 +7,7 @@ import gzip
 import json
 import sqlite3
 
-from collect_cnrail import CACHE, ID, references, tile_ids
+from cnrail_common import CACHE, ID, references, tile_ids
 from gtfs_coordinates import classify
 from import_gtfs import insert, repair_overnight_arrivals, rows as gtfs_rows
 from railway_graph import ROOT, SNAPSHOT, snapshot_hash, audited_files
