@@ -67,7 +67,7 @@ class LegalNoticesTest(unittest.TestCase):
 
         seo_pages = (ROOT / 'backend/seo_pages.py').read_text(encoding='utf-8')
         self.assertIn('中国国家铁路集团有限公司', seo_pages)
-        self.assertIn('THIRD_PARTY.md', seo_pages)
+        self.assertIn('https://github.com/Anduin2017/RailLive/blob/master/THIRD_PARTY.md', seo_pages)
         self.assertIn('https://github.com/Anduin2017/RailLive/issues', seo_pages)
         self.assertNotIn('aiursoft.com', seo_pages.lower())
 
