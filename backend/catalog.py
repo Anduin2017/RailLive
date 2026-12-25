@@ -17,7 +17,7 @@ FIELDS = {
     "trains": ("name", "origin", "destination", "departure", "arrival", "duration", "stops", "distanceKm", "averageKmh", "peakKmh"),
     "stations": ("name", "total", "origin", "through", "terminal", "lines", "code"),
 }
-DEFAULT_SORT = {"lines": "name", "trains": "name", "stations": "total"}
+DEFAULT_SORT = {"lines": "stations", "trains": "name", "stations": "total"}
 TIME = re.compile(r"(\d+):([0-5]\d):([0-5]\d)")
 MILEAGE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:km)?", re.I)
 
@@ -82,9 +82,11 @@ def line_rows(db, original, facts, mapped_names, rail_type, graph):
     for eid,title in graph.title.items():
         if eid not in resolved:
             records.append((title,{title},eid))
+    emitted_names = set()
     for name, names, eid in records:
         if not eid and name in graph.title.values() and not facts.get(name,{}).get("sections"):
             continue
+        emitted_names.add(name)
         aliases = sorted((names | graph.line_names.get(eid,set())) - {name})
         infrastructure = graph.features.get(eid) or original.get(name) or next((original[n] for n in aliases if n in original), {})
         verified = facts.get(name, {})
@@ -116,7 +118,7 @@ def line_rows(db, original, facts, mapped_names, rail_type, graph):
 
     # A label spanning several IDs is its own map entry, alongside the distinct
     # source sections. Opening it must not select whichever section sorts first.
-    for name in ambiguous_maps - graph.metro_names:
+    for name in ambiguous_maps - graph.metro_names - emitted_names:
         yield dict(id="map:"+name,name=name,aliases=[],type=RAIL_TYPES.get(named_line_role(name),"unknown"),origin=None,destination=None,
                    stations=None,length=None,speed=None,tracks=None,electric=None)
 
@@ -213,7 +215,8 @@ def make_catalog(database_path, original, facts, mapped_names, rail_type, graph)
         field = param("sort", DEFAULT_SORT[kind])
         if field not in FIELDS[kind]:
             field = DEFAULT_SORT[kind]
-        descending = param("order", "desc" if kind == "stations" and field == "total" else "asc") == "desc"
+        default_desc = (kind == "stations" and field == "total") or (kind == "lines" and field == "stations")
+        descending = param("order", "desc" if default_desc else "asc") == "desc"
         page = param("page", "1")
         page = max(1, int(page)) if re.fullmatch(r"[0-9]{1,8}", page) else 1
         term = param("q").strip()[:80].casefold()

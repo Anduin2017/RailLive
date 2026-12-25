@@ -1,6 +1,6 @@
 const catalogViews = {
   lines: {
-    title: '所有线路', search: '搜索线路名', open: id => showLine(id, '', null, true), sort: 'name', order: 'asc',
+    title: '所有线路', search: '搜索线路名', open: id => showLine(id, '', null, true), sort: 'stations', order: 'desc',
     tags: [['high', '高速'], ['fast', '快速'], ['regular', '普速'], ['mixed', '混合'], ['link', '联络线'], ['ferry', '铁路渡轮'], ['unknown', '类型未知']],
     columns: [
       ['name', '线路'], ['type', '类型'], ['origin', '起点'], ['destination', '终点'],

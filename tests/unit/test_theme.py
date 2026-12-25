@@ -109,6 +109,10 @@ process.stdout.write(JSON.stringify({layers: Object.keys(theme.DARK_MAP_PAINT).l
 
         seo_css = (ROOT / 'web/directory/seo.css').read_text(encoding='utf-8')
         self.assertIn('prefers-color-scheme: dark', seo_css)
+        self.assertIn(':root[data-theme="dark"]', seo_css)
+        self.assertIn(':root:not([data-theme="light"])', seo_css)
+        seo_theme_js = (ROOT / 'web/directory/seo-theme.js').read_text(encoding='utf-8')
+        self.assertIn('rails.theme', seo_theme_js)
 
 
 if __name__ == '__main__':

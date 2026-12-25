@@ -9,6 +9,7 @@ import re
 import sqlite3
 
 from server import DB, GRAPH, line_details, query_catalog, station_details
+from train_classes import is_emu_train_number, trip_first_days
 
 SITE_ORIGIN = "https://raillive.anduinlab.com"
 SITE_NAME = "中国铁路实况 · RailLive"
@@ -25,6 +26,9 @@ TYPE_LABELS = {
     "fast": "快速与城际铁路",
     "mixed": "客货混合快速线",
     "regular": "普速铁路干线",
+    "link": "联络线",
+    "ferry": "铁路渡轮",
+    "LINK": "联络线",
     "I": "高速铁路",
     "K": "快速与城际铁路",
     "P": "普速铁路",
@@ -75,8 +79,14 @@ def clock_sort_key(train: dict) -> tuple[int, str]:
     return (999999, str(train.get("number") or ""))
 
 
-def is_hsr_train(number: str) -> bool:
-    return bool(number) and number[0].upper() in ("G", "D", "C")
+def is_hsr_train(number: str, first_day: str = "") -> bool:
+    return is_emu_train_number(number, first_day)
+
+
+@lru_cache(maxsize=1)
+def _cached_trip_first_days() -> dict[str, str]:
+    with closing(sqlite3.connect(f"{DB.as_uri()}?mode=ro", uri=True)) as db:
+        return trip_first_days(db)
 
 
 def colloquial_line_aliases(name: str, raw_aliases: list[str] | tuple[str, ...]) -> list[str]:
@@ -261,6 +271,7 @@ def render_shell(
         '<meta property="og:image:height" content="630">\n'
         '<meta name="twitter:card" content="summary_large_image">\n'
         f"{ld_html}\n"
+        f'<script src="{h(css_href.removesuffix("seo.css") + "seo-theme.js")}"></script>\n'
         f'<link rel="stylesheet" href="{h(css_href)}">\n'
         "</head>\n<body>\n"
         '<header class="topbar"><div class="topbar-inner">'
@@ -543,7 +554,11 @@ def render_line_page(db: sqlite3.Connection, slug: str) -> str | None:
     )
 
 
-def sample_representative_trains(trains: list[dict], limit: int = SAMPLE_TRAIN_LIMIT) -> tuple[list[dict], int, int]:
+def sample_representative_trains(
+    trains: list[dict],
+    limit: int = SAMPLE_TRAIN_LIMIT,
+    first_days: dict[str, str] | None = None,
+) -> tuple[list[dict], int, int]:
     by_number: dict[str, dict] = {}
     for item in trains:
         num = str(item.get("number") or "").strip()
@@ -553,7 +568,12 @@ def sample_representative_trains(trains: list[dict], limit: int = SAMPLE_TRAIN_L
         if existing is None or clock_sort_key(item) < clock_sort_key(existing):
             by_number[num] = item
     ordered = sorted(by_number.values(), key=clock_sort_key)
-    hsr_count = sum(1 for item in ordered if is_hsr_train(str(item.get("number") or "")))
+    epochs = first_days or {}
+    hsr_count = sum(
+        1
+        for item in ordered
+        if is_hsr_train(str(item.get("number") or ""), epochs.get(str(item.get("id") or ""), ""))
+    )
     if len(ordered) <= limit:
         return ordered, len(ordered), hsr_count
     chosen_indices = []
@@ -610,7 +630,10 @@ def render_station_page(db: sqlite3.Connection, code: str) -> str | None:
             seen_lines.add(key)
             dedup_lines.append(edge)
 
-    sampled_trains, unique_count, hsr_count = sample_representative_trains(details.get("trains") or [])
+    sampled_trains, unique_count, hsr_count = sample_representative_trains(
+        details.get("trains") or [],
+        first_days=_cached_trip_first_days(),
+    )
     reg_count = max(0, unique_count - hsr_count)
 
     total_calls = summary.get("total") or len(details.get("trains") or [])
@@ -634,7 +657,8 @@ def render_station_page(db: sqlite3.Connection, code: str) -> str | None:
         eid = str(edge.get("eid") or "")
         line_slug = idx["line_slug_by_key"].get(eid) or idx["line_slug_by_key"].get(line_name)
         line_href = f"../lines/{line_slug}.html" if line_slug else f"../?line={q(line_name)}"
-        rtype = TYPE_LABELS.get(edge.get("railType") or "", "铁路线")
+        raw_rtype = (edge.get("railType") or "").strip()
+        rtype = TYPE_LABELS.get(raw_rtype, raw_rtype or "铁路线")
         line_rows_html.append(
             f'<tr><td class="lead"><a href="{h(line_href)}">{h(line_name)}</a></td>'
             f"<td>{h(rtype)}</td>"

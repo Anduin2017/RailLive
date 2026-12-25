@@ -105,24 +105,30 @@ def build_axes(graph):
                         if (u,v) != (x,y):
                             references.append(math.degrees(math.atan2(u-x,y-v)) % 180)
         best = None
+        relaxed = None
         nearby = {s for a in range(i-1,i+2) for b in range(j-1,j+2)
                   for s in grid.get((a,b), ())}
         for segment in sorted(nearby):
             name,ox,oy,dx,dy,length2 = segment
             f = max(0,min(1,((x-ox)*dx+(y-oy)*dy)/length2))
             d = math.hypot(x-ox-f*dx,y-oy-f*dy)
-            # Prefer a documented connection within the tile simplification tolerance.
-            if d > .006:
+            if d > .018:
                 continue
             angle = math.degrees(math.atan2(dx,-dy)) % 180
             error = min((abs((angle-ref+90)%180-90) for ref in references), default=0)
-            if name not in lines and error > 35:
-                continue
             score = (d + (0 if name in lines else .0015), -length2)
-            if best is None or score < best[0]:
-                best = score,segment
-        if best:
-            axes[kid] = platform_axis(best[1],nearby,x,y)
+            # Prefer a documented connection within the tile simplification tolerance.
+            if d <= .006 and (name in lines or error <= 35):
+                if best is None or score < best[0]:
+                    best = score,segment
+            elif name in lines or not references or error <= 45:
+                if relaxed is None or score < relaxed[0]:
+                    relaxed = score,segment
+        chosen = best or relaxed
+        if chosen:
+            axes[kid] = platform_axis(chosen[1],nearby,x,y)
+        elif references:
+            axes[kid] = round(references[0]) % 180
     return axes
 
 

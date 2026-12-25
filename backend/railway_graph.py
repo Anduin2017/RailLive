@@ -56,14 +56,11 @@ class RailwayGraph:
         stops = dict(db.execute('SELECT id,name FROM stops'))
         legacy = dict(db.execute('SELECT alias,station FROM station_aliases'))
         codes = defaultdict(set)
-        declared_codes = set()
         kid_codes = defaultdict(set)
         for kid, views in self.views.items():
             for view in views:
                 declared = view.get('tele_code')
                 code = legacy.get(declared,declared)
-                if code:
-                    declared_codes.add(code)
                 if code in stops and stops[code] == view.get('name'):
                     codes[code].add(kid)
                     kid_codes[kid].add(code)
@@ -78,27 +75,40 @@ class RailwayGraph:
         self.stop_for = {kid: code for code, kid in self.kid_for.items()}
         self.station_match = dict.fromkeys(self.stop_for, 'telegraph')
 
-        # Some source junctions have no telegraph code. Require a unique name
-        # on both sides plus independent agreement after map-grid calibration.
+        # Match remaining timetable stops whose CNRail telegraph code is absent,
+        # outdated/renamed, or ambiguous across countries by requiring exact name
+        # plus strict local 1-to-1 geographic uniqueness after map-grid calibration.
         source_names = defaultdict(set)
         for kid, views in self.views.items():
             for view in views:
                 source_names[view.get('name')].add(kid)
-        timetable_names = defaultdict(list)
+        local_for_code = {}
+        codes_for_kid = defaultdict(set)
         for code, name, lon, lat in db.execute('SELECT id,name,lon,lat FROM stops'):
-            timetable_names[name].append((code,lon,lat))
-        for name, kids in source_names.items():
-            matches = timetable_names.get(name,[])
-            if len(kids) != 1 or len(matches) != 1:
+            if (code in self.kid_for or self.coordinate_quality.get(code) != 'reference'
+                    or lon is None or lat is None):
                 continue
-            kid = next(iter(kids))
-            code, lon, lat = matches[0]
-            position = self.position(kid)
-            if (self.coordinate_quality.get(code) != "reference" or not position or lon is None or lat is None or kid in self.stop_for
-                    or code in declared_codes or any(v.get('tele_code') for v in self.views[kid])):
+            gtfs_pt = map_point(lon, lat)
+            near = []
+            for kid in source_names.get(name, ()):
+                if kid in self.stop_for:
+                    continue
+                position = self.position(kid)
+                if not position:
+                    continue
+                km_per_tile = 40075 * math.cos(math.radians(position[1])) / 2**ZOOM
+                km = math.dist(tile_coordinate(*position), gtfs_pt) * km_per_tile
+                near.append((km, kid))
+            near.sort()
+            if not near or near[0][0] > 1.5:
                 continue
-            km_per_tile = 40075 * math.cos(math.radians(position[1])) / 2**ZOOM
-            if math.dist(tile_coordinate(*position), map_point(lon,lat)) * km_per_tile <= 0.2:
+            if len(near) > 1 and near[1][0] <= 10.0:
+                continue
+            _, kid = near[0]
+            local_for_code[code] = kid
+            codes_for_kid[kid].add(code)
+        for code, kid in local_for_code.items():
+            if len(codes_for_kid[kid]) == 1:
                 self.stop_for[kid] = code
                 self.kid_for[code] = kid
                 self.station_match[kid] = 'unique-name-and-position'
