@@ -8,7 +8,7 @@ import math
 import sqlite3
 
 from gtfs_coordinates import classify
-from collect_cnrail import CACHE, references, tile_ids
+from cnrail_common import CACHE, references, tile_ids
 from railway_graph import ROOT, SNAPSHOT, RailwayGraph, station_views
 from index_rail_map import ZOOM, named_features, tile_coordinate, distance_to_tiles
 

@@ -5,6 +5,7 @@
 /snapshot/
 /dist/
 /build/
+/inputs/raw/
 /inputs/cache/
 /inputs/osm-routes-cache/
 __pycache__/

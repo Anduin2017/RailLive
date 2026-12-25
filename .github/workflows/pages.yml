@@ -83,13 +83,14 @@ jobs:
         id: build
         env:
           SNAPSHOT_URL: ${{ secrets.RAILLIVE_SNAPSHOT_URL }}
+          SNAPSHOT_TOKEN: ${{ secrets.RAILLIVE_SNAPSHOT_TOKEN }}
           SNAPSHOT_SHA256: ${{ vars.RAILLIVE_SNAPSHOT_SHA256 }}
         shell: bash
         run: |
           source=inputs/raw
           if [[ ! -d "$source" ]]; then
             if [[ -z "$SNAPSHOT_URL" && -z "$SNAPSHOT_SHA256" ]]; then
-              echo 'Full build skipped. Add the original inputs in inputs/raw or configure an input archive.' >> "$GITHUB_STEP_SUMMARY"
+              echo 'Full build skipped. Supply an external source archive via RAILLIVE_SNAPSHOT_URL and RAILLIVE_SNAPSHOT_SHA256.' >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             if [[ "$SNAPSHOT_URL" != https://* || ! "$SNAPSHOT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
@@ -98,8 +99,14 @@ jobs:
             fi
             archive="$RUNNER_TEMP/raillive-sources.tar.gz"
             source="$RUNNER_TEMP/raillive-sources"
-            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-              --retry 3 --max-time 300 --output "$archive" -- "$SNAPSHOT_URL"
+            curl_args=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 --output "$archive")
+            if [[ -n "$SNAPSHOT_TOKEN" ]]; then
+              curl_args+=(-H "Authorization: Bearer $SNAPSHOT_TOKEN")
+              if [[ "$SNAPSHOT_URL" == https://api.github.com/* ]]; then
+                curl_args+=(-H "Accept: application/octet-stream")
+              fi
+            fi
+            curl "${curl_args[@]}" -- "$SNAPSHOT_URL"
             printf '%s  %s\n' "$SNAPSHOT_SHA256" "$archive" | sha256sum --check
             mkdir "$source"
             tar -xzf "$archive" -C "$source"

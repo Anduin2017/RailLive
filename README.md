@@ -28,7 +28,7 @@ python3 -m http.server 8090 --bind 127.0.0.1 --directory dist/site
 
 ## 社区纠错和 GitHub Pages
 
-提交可以审阅的[线路事实](inputs/line-facts.json)和[停站时刻修正](inputs/stop-times.json)。原始输入放在 `inputs/raw/` 时，GitHub Actions 会在 PR 和 `master` 的每次推送中从源数据重建地图和时空片。设置 **Settings → Pages → Source → GitHub Actions**后，`master` 构建通过即可发布。部署文件由 Actions 生成。
+提交可以审阅的[线路事实](inputs/line-facts.json)和[停站时刻修正](inputs/stop-times.json)。第三方原始输入包不在公开 Git 仓库中托管，而是在构建时通过外部私有归档加载。在 GitHub 设置 **Settings → Pages → Source → GitHub Actions** 后，`master` 构建通过即可发布。部署文件由 Actions 生成。
 
 在 Linux 本地运行完整编译，需 Python 3.11+ 和 Node.js：
 
@@ -36,9 +36,9 @@ python3 -m http.server 8090 --bind 127.0.0.1 --directory dist/site
 python3 tools/build_from_source.py --source /path/to/original-inputs
 ```
 
-该命令读取原始输入，生成 `build/snapshot/` 和 `dist/site/`。使用 `--snapshot` 和 `--output` 可指定新的输出目录。原始文件清单与 PR 格式见[构建输入说明](inputs/README.md)。
+该命令读取外部原始输入目录（也可在本地暂存于被 Git 忽略的 `inputs/raw/`），生成 `build/snapshot/` 和 `dist/site/`。使用 `--snapshot` 和 `--output` 可指定新的输出目录。原始文件清单与 PR 格式见[构建输入说明](inputs/README.md)。
 
-如果原始资源还在 Git 之外，可将同一输入目录归档并在 GitHub 设置 `RAILLIVE_SNAPSHOT_URL` Secret 和 `RAILLIVE_SNAPSHOT_SHA256` Variable。这个地址需要指向**原始输入包**。此前的运行快照归档主要含生成索引，缺少本流程所需的原始文件。仓库和归档都缺输入时，Actions 只执行源码检查。
+在 GitHub Actions 中自动发布时，将同一原始输入目录打包为 `tar.gz`（根目录直接包含 `data/` 和 `map/`），并在仓库中配置 `RAILLIVE_SNAPSHOT_URL` Secret、`RAILLIVE_SNAPSHOT_SHA256` Variable，以及（如归档需鉴权或存放在私有 GitHub Release 资产中）可选的 `RAILLIVE_SNAPSHOT_TOKEN` Secret。未配置外部归档时，Actions 仅执行源码检查与单元测试。
 
 ## Docker 运行
 
