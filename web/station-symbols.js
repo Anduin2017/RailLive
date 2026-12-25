@@ -1,8 +1,9 @@
 'use strict';
 
 const stationSymbols = (() => {
-  const baseLayers=['station-pax-245-LT','station-pax-01-LT'];
+  const baseLayers=['station-pax-sub-LT','station-pax-245-LT','station-pax-mid-LT','station-pax-01-LT'];
   const nameLayers=baseLayers.map(id=>id+'-name');
+  const baseFilters=new Map();
   const folder='./map/station-symbols/';
   let manifest, activeDay, activeProfile, ready=false;
   const cache=new Map();
@@ -17,18 +18,22 @@ const stationSymbols = (() => {
       ['concat',prefix,['to-string',lookup(tiers,0)]],prefix+'unknown'];
   }
 
-  // The map tile carries the drawn platform centre and its label anchor.
-  // Station cards can use a slightly different surveying/reference point.
+  // Align the selected station marker's anchor and coordinates with the unified station layer.
   let selectedKey=null, painted=null, pending=0;
   function alignSelection() {
     pending=0;
     if (!selectedStation || !ready) return;
     const tileFilter=['==',key,selectedKey];
     let match;
-    for (const sourceLayer of ['railpoi0','railpoi1']) {
-      match=map.querySourceFeatures('openmaptiles',{sourceLayer,filter:tileFilter})
+    if (map.getSource('stations')) {
+      match=map.querySourceFeatures('stations',{filter:tileFilter})
         .find(f=>f.geometry.type==='Point');
-      if (match) break;
+    } else {
+      for (const sourceLayer of ['railpoi0','railpoi1']) {
+        match=map.querySourceFeatures('openmaptiles',{sourceLayer,filter:tileFilter})
+          .find(f=>f.geometry.type==='Point');
+        if (match) break;
+      }
     }
     const coordinates=match?.geometry.coordinates || selectedStation.geometry.coordinates;
     const anchor=match?.properties.anchor || 'R';
@@ -42,8 +47,13 @@ const stationSymbols = (() => {
   function select() {
     if (!ready) return;
     selectedKey=selectedStation?.properties.kid || null;
-    for (const layer of [...baseLayers,...nameLayers])
-      map.setFilter(layer,selectedKey ? ['!=',key,selectedKey] : null);
+    for (const layer of [...baseLayers,...nameLayers]) {
+      if (!map.getLayer(layer)) continue;
+      const baseFilter=baseFilters.get(layer) ?? null;
+      const exclude=['!=',key,selectedKey];
+      const nextFilter=selectedKey ? (baseFilter ? ['all',baseFilter,exclude] : exclude) : baseFilter;
+      map.setFilter(layer,nextFilter);
+    }
     painted=null;
     if (selectedKey) alignSelection();
     else map.getSource('selected-station').setData(emptyStation);
@@ -78,11 +88,15 @@ const stationSymbols = (() => {
     const styleLayers=map.getStyle().layers;
     baseLayers.forEach((id,index)=>{
       const base=styleLayers.find(layer=>layer.id===id);
+      if (!base) return;
+      baseFilters.set(id,base.filter ?? null);
+      baseFilters.set(nameLayers[index],base.filter ?? null);
       const layout=Object.fromEntries(Object.entries(base.layout).filter(([prop])=>!prop.startsWith('icon-')));
       map.addLayer({...base,id:nameLayers[index],layout:{...layout,'text-rotation-alignment':'viewport'}});
       map.setLayoutProperty(id,'text-field','');
     });
     for (const id of [...baseLayers,'selected-station-ring']) {
+      if (!map.getLayer(id)) continue;
       const layout={'icon-image':sprite(id==='selected-station-ring',{}),'icon-size':scale,
         'icon-rotate':lookup(manifest.axes,0),'icon-rotation-alignment':'map',
         'icon-allow-overlap':true,'icon-ignore-placement':true};
@@ -91,7 +105,7 @@ const stationSymbols = (() => {
     ready=true;
     if (selectedStation) select();
     map.on('sourcedata',event=>{
-      if (selectedKey && event.sourceId==='openmaptiles' && event.sourceDataType==='content' && !pending)
+      if (selectedKey && (event.sourceId==='stations' || event.sourceId==='openmaptiles') && event.sourceDataType==='content' && !pending)
         pending=requestAnimationFrame(alignSelection);
     });
     map.on('moveend',()=>{if (selectedKey && !pending) pending=requestAnimationFrame(alignSelection);});
@@ -110,8 +124,9 @@ const stationSymbols = (() => {
       if (!cache.has(profile)) cache.set(profile,profile ? get(folder+profile+'.json') : Promise.resolve({}));
       const tiers=await cache.get(profile);
       if (activeDay!==effectiveDay) return;
-      for (const id of [...baseLayers,'selected-station-ring'])
-        map.setLayoutProperty(id,'icon-image',sprite(id==='selected-station-ring',tiers));
+      for (const id of [...baseLayers,'selected-station-ring']) {
+        if (map.getLayer(id)) map.setLayoutProperty(id,'icon-image',sprite(id==='selected-station-ring',tiers));
+      }
       activeProfile=profile;
     } catch (error) {
       cache.delete(profile);
@@ -119,5 +134,5 @@ const stationSymbols = (() => {
       console.error(error);
     }
   }
-  return {prepare,install,select,setDay,nameLayers};
+  return {prepare,install,select,setDay,baseLayers,nameLayers};
 })();

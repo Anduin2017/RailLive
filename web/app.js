@@ -1007,6 +1007,7 @@ async function start() {
   style.glyphs = localAsset(style.glyphs);
   for (const source of Object.values(style.sources)) {
     if (source.tiles) source.tiles=source.tiles.map(localAsset);
+    if (typeof source.data === 'string') source.data=localAsset(source.data);
   }
   if (typeof themeControl !== 'undefined') themeControl.applyToStyle(style);
   const layers=style.layers, scenerySource=style.sources.scenery;
@@ -1057,8 +1058,8 @@ async function start() {
     addStopBadges();
     // The base station symbols own their positions even when a highlighted
     // route adds a stop number and a second label at the same location.
-    for (const stationLayer of ['station-pax-245-LT','station-pax-01-LT']) {
-      map.moveLayer(stationLayer);
+    for (const stationLayer of stationSymbols.baseLayers) {
+      if (map.getLayer(stationLayer)) map.moveLayer(stationLayer);
     }
     map.addSource('selected-station',{type:'geojson',data:selectedStation || emptyStation});
     map.addLayer({id:'selected-station-ring',type:'symbol',source:'selected-station',layout:{}});
@@ -1099,7 +1100,7 @@ async function start() {
   map.on('dragstart', () => { dragged = true; });
   map.on('click', event => {
     if (dragged || (event.originalEvent?.button ?? 0) !== 0) return;
-    const hitLayers = ['selected-station-ring', 'selected-station-name', ...stationSymbols.nameLayers, 'trip-stop-name', 'trip-stop-number', 'trip-stop', 'station-pax-01-LT', 'station-pax-245-LT'].filter(id => map.getLayer(id));
+    const hitLayers = ['selected-station-ring', 'selected-station-name', ...[...stationSymbols.nameLayers].reverse(), 'trip-stop-name', 'trip-stop-number', 'trip-stop', ...[...stationSymbols.baseLayers].reverse()].filter(id => map.getLayer(id));
     if (!hitLayers.length) { clearMapSelection(); return; }
     const feature = map.queryRenderedFeatures(event.point, {layers: hitLayers})[0];
     if (!feature) {

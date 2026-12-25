@@ -44,7 +44,7 @@ function setupBasemaps(layers, scenerySource) {
       // Restore the original stacking order beneath the railway overlays.
       let before='rail-detail-track';
       for (const layer of [...layers].reverse()) {
-        if (layer.source==='rail-detail' || ['railpoi0','railpoi1'].includes(layer['source-layer'])) continue;
+        if (layer.source==='rail-detail' || layer.source==='stations' || ['railpoi0','railpoi1'].includes(layer['source-layer'])) continue;
         if (layer.source==='scenery') map.addLayer(layer,before);
         before=layer.id;
       }

@@ -77,7 +77,19 @@ const themeControl = (() => {
     'rail-detail-name': {'text-color': '#ff795e', 'text-halo-color': DARK_HALO},
     'rail-detail-junction': {'circle-color': '#6b7e96', 'circle-stroke-color': '#0d131a'},
     'rail-detail-label': {'text-color': '#9eb2c6', 'text-halo-color': DARK_HALO},
+    'station-pax-sub-LT-name': {
+      'text-color': ['case', ['==', ['feature-state', 'hover'], true], '#ffffff',
+        ['case', ['==', ['get', 'type'], 'S2'], '#6cb4ff', ['==', ['get', 'type'], 'S4'], '#6cb4ff',
+          ['==', ['get', 'type'], 'M2'], '#e3be78', '#b5c6d8']],
+      'text-halo-color': DARK_HALO
+    },
     'station-pax-245-LT-name': {
+      'text-color': ['case', ['==', ['feature-state', 'hover'], true], '#ffffff',
+        ['case', ['==', ['get', 'type'], 'S2'], '#6cb4ff', ['==', ['get', 'type'], 'S4'], '#6cb4ff',
+          ['==', ['get', 'type'], 'M2'], '#e3be78', '#b5c6d8']],
+      'text-halo-color': DARK_HALO
+    },
+    'station-pax-mid-LT-name': {
       'text-color': ['case', ['==', ['feature-state', 'hover'], true], '#ffffff',
         ['case', ['==', ['get', 'type'], 'S2'], '#6cb4ff', ['==', ['get', 'type'], 'S4'], '#6cb4ff',
           ['==', ['get', 'type'], 'M2'], '#e3be78', '#b5c6d8']],

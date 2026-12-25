@@ -1,4 +1,4 @@
-"""Split the offline vector tiles into scenery + station POIs, and wire OSM z=1..12 railway layers."""
+"""Split offline vector tiles into scenery and wire OSM z=1..12 rails + unified precise stations."""
 import copy
 import json
 from pathlib import Path
@@ -6,8 +6,8 @@ from pathlib import Path
 from index_rail_map import fields, varint
 
 MAP = Path(__file__).resolve().parent / "map"
-# Keep only station POI layers in legacy /map/railway/ (-11 MB); track/platform/subway
-# geometry is served from high-precision z=1..12 /map/osm-rail/ vector tiles.
+# Retire legacy /map/railway/ tiles completely: track/platform/subway geometry comes from
+# z=1..12 /map/osm-rail/ vector tiles, and all stations come from /map/station-symbols/stations.geojson.
 LEGACY_RAIL_LAYERS = {"rail", "platform", "railcluster", "subway", "railpoi0", "railpoi1"}
 RAIL_POI_LAYERS = {"railpoi0", "railpoi1"}
 REPLACED_BY_OSM = {"rail", "platform", "subway", "railcluster"}
@@ -169,8 +169,9 @@ def make_osm_layers():
     return layers
 
 
-def split_tile(tile):
-    pois, scenery = bytearray(), bytearray()
+def split_scenery_tile(tile):
+    """Strip all legacy railway/station layers, retaining only geographical scenery."""
+    scenery = bytearray()
     start = 0
     while start < len(tile):
         tag, pos = varint(tile, start)
@@ -179,26 +180,42 @@ def split_tile(tile):
         size, pos = varint(tile, pos)
         end = pos + size
         name = next(value for key, value in fields(tile[pos:end]) if key == 1).decode()
-        if name in RAIL_POI_LAYERS:
-            pois.extend(tile[start:end])
-        elif name not in LEGACY_RAIL_LAYERS:
+        if name not in LEGACY_RAIL_LAYERS:
             scenery.extend(tile[start:end])
         start = end
-    return pois, scenery
+    return scenery
 
 
-def main():
-    style = json.loads((MAP / "offline-style.json").read_text())
+def rewrite_station_layer(layer, layer_id, layer_filter, minzoom):
+    """Convert a legacy vector-tile station layer onto the unified precise GeoJSON source."""
+    out = copy.deepcopy(layer)
+    out["id"] = layer_id
+    out["source"] = "stations"
+    out.pop("source-layer", None)
+    out["minzoom"] = minzoom
+    out["filter"] = layer_filter
+    layout = out.get("layout")
+    if isinstance(layout, dict) and "icon-image" in layout:
+        layout["icon-image"] = ""
+    return out
+
+
+def build_split_style(style):
+    """Transform offline-style.json into split-style.json using scenery + osm-rail + stations."""
+    style = copy.deepcopy(style)
     source = style["sources"]["openmaptiles"]
     style["sources"] = {
         "scenery": {**source, "tiles": ["/map/scenery/{z}/{x}/{y}.pbf"]},
-        "openmaptiles": {**source, "tiles": ["/map/railway/{z}/{x}/{y}.pbf"]},
         "osm-rail": {
             "type": "vector",
             "tiles": ["/map/osm-rail/{z}/{x}/{y}.pbf"],
             "minzoom": 1,
             "maxzoom": 12,
             "bounds": [69, 17, 136, 56],
+        },
+        "stations": {
+            "type": "geojson",
+            "data": "/map/station-symbols/stations.geojson",
         },
     }
 
@@ -214,19 +231,44 @@ def main():
             if not osm_inserted:
                 new_layers.extend(make_osm_layers())
                 osm_inserted = True
+        elif layer.get("source") == "openmaptiles" and sl == "railpoi1":
+            # Stack stations by native zoom tier so medium zooms (z=5..6) stay uncluttered
+            # while county stops appear at z=7+ and rescued metropolitan stops at z=9+.
+            new_layers.append(rewrite_station_layer(
+                layer, "station-pax-sub-LT", ["==", ["get", "group"], 2], minzoom=9,
+            ))
+            new_layers.append(rewrite_station_layer(
+                layer, "station-pax-245-LT",
+                ["all", ["==", ["get", "group"], 1], [">", ["%", ["get", "level"], 100], 6]],
+                minzoom=7,
+            ))
+            new_layers.append(rewrite_station_layer(
+                layer, "station-pax-mid-LT",
+                ["all", ["==", ["get", "group"], 1], ["<=", ["%", ["get", "level"], 100], 6]],
+                minzoom=5,
+            ))
+        elif layer.get("source") == "openmaptiles" and sl == "railpoi0":
+            new_layers.append(rewrite_station_layer(
+                layer, "station-pax-01-LT", ["==", ["get", "group"], 0], minzoom=3,
+            ))
         else:
             new_layers.append(layer)
     style["layers"] = new_layers
+    return style
 
-    totals = [0, 0]
+
+def main():
+    style = build_split_style(json.loads((MAP / "offline-style.json").read_text()))
+
+    scenery_total = 0
     for src in (MAP / "tiles").glob("*/*/*.pbf"):
-        for i, (folder, data) in enumerate(zip(("railway", "scenery"), split_tile(src.read_bytes()))):
-            path = MAP / folder / src.relative_to(MAP / "tiles")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-            totals[i] += len(data)
+        data = split_scenery_tile(src.read_bytes())
+        path = MAP / "scenery" / src.relative_to(MAP / "tiles")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        scenery_total += len(data)
     (MAP / "split-style.json").write_text(json.dumps(style, ensure_ascii=False, separators=(",", ":")))
-    print(f"Railway POIs {totals[0]:,} bytes, scenery {totals[1]:,} bytes")
+    print(f"Scenery {scenery_total:,} bytes (legacy /map/railway/ tiles retired)")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ import re
 
 
 PUBLIC_MAP = (
-    'tiles', 'split-style.json', 'rail-detail.geojson', 'railway', 'osm-rail', 'scenery', 'fonts',
+    'tiles', 'split-style.json', 'rail-detail.geojson', 'osm-rail', 'scenery', 'fonts',
     'sprite.png', 'sprite.json', 'sprite@2x.png', 'sprite@2x.json', 'station-symbols',
 )
 DATA = (
@@ -26,7 +26,11 @@ def runtime_files(root):
     if not re.fullmatch(r'[0-9a-f]{20}', version):
         raise ValueError('space-time/manifest.json 中的版本号无效')
     generation = manifest.parent / version
-    for path in (generation / 'catalog.gz', Path('map/station-symbols/index.json')):
+    for path in (
+        generation / 'catalog.gz',
+        Path('map/station-symbols/index.json'),
+        Path('map/station-symbols/stations.geojson'),
+    ):
         if not (root / path).is_file():
             raise ValueError(f'快照不完整，缺少 {path}')
     return [*paths, manifest, generation]
