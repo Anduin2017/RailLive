@@ -103,4 +103,4 @@ python3 tests/browser/check_static_site.py 8090
 
 ## 许可
 
-原创代码采用 MIT 许可。随附地图库保留其原始许可。时刻表、铁路底图和卫星影像分别列有来源、署名及再分发条件。[MIT 许可](LICENSE) · [第三方软件与数据](THIRD_PARTY.md)
+本项目为个人非商业开源技术实验，与中国国家铁路集团有限公司及铁路 12306 无关。原创软件代码采用 [MIT 许可](LICENSE)（仅适用于本项目原创代码，不覆盖第三方及衍生数据）；衍生自中国铁路地图的地理背景底图与站线元数据遵循 [CC BY-SA 4.0](licenses/CC-BY-SA-4.0.txt)，其余时刻表、地图与卫星影像分别遵循各自协议。[MIT 许可](LICENSE) · [CC BY-SA 4.0](licenses/CC-BY-SA-4.0.txt) · [第三方软件与数据](THIRD_PARTY.md)
