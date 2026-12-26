@@ -48,6 +48,7 @@ from osm_routing import (  # noqa: F401
     project_point_on_polyline,
     reparameterize_chunk_with_stops,
     resolve_osm_archive,
+    sanitize_way_zfolds,
     simplify_dp_m,
     split_span_into_chunks,
     strip_endpoint_hooks,

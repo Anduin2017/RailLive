@@ -117,6 +117,7 @@ jobs:
           python3 -m unittest discover -s tests/snapshot -p 'test_*.py'
           python3 tests/snapshot/verify_static_records.py dist/site
           python3 tests/snapshot/verify_space_tiles.py dist/site/space-time
+          python3 tests/snapshot/verify_train_continuity.py dist/site
           python3 - <<'PY'
           from pathlib import Path
           files = [entry for entry in Path('dist/site').rglob('*') if entry.is_file()]

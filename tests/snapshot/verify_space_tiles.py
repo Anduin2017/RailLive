@@ -63,6 +63,14 @@ def verify(root):
             assert len(block)>=4 and len(block)%2==0
             assert all(0<=i<len(vertices) for i in block[::2])
             assert all(a<=b for a,b in zip(block[1::2],block[3::2]))
+            # Within a single compiled geometry block, zero-mileage lateral jumps (>2 m) are forbidden.
+            for k in range(0,len(block)-2,2):
+                if block[k+3]==block[k+1]:
+                    v0=1+2*block[k]
+                    v1=1+2*block[k+2]
+                    dx=(packed[v1]-packed[v0])/1e7*math.cos(math.radians(packed[v0+1]/1e7))*111320
+                    dy=(packed[v1+1]-packed[v0+1])/1e7*111320
+                    assert math.hypot(dx,dy)<=2.0,(file.stem,key,k,'zero-dd lateral jump inside block')
             endpoints[key]=tuple(tuple(packed[1+2*i:3+2*i]) for i in (block[0],block[-2]))
             blocks[str(key)]=block
             cursor+=2+size
@@ -86,8 +94,12 @@ def verify(root):
                     continue
                 refs=row[4 if row[0]==0 else 8]
                 assert refs and all(str(i) in blocks for i,_ in refs)
-                assert all(endpoints[i][1]==endpoints[j][0] for (i,_),(j,_) in zip(refs,refs[1:])),(cell,slot,'disconnected track')
-                assert all(abs(a+blocks[str(i)][-1]/100-b)<.021 for (i,a),(_,b) in zip(refs,refs[1:])),(cell,slot,row[:3],'geometry discontinuity')
+                # Consecutive refs may break across disjoint station tracks or inferred gaps,
+                # so mileage must stay monotonically non-decreasing without overlapping backwards.
+                assert all(a+blocks[str(i)][-1]/100<=b+.021 for (i,a),(_,b) in zip(refs,refs[1:])),(cell,slot,row[:3],'backward mileage overlap')
+                if row[0]==0:
+                    for arr in row[6]:
+                        assert len(arr) in (2,3) and isinstance(arr[0],(int,float)) and isinstance(arr[1],str),(cell,slot,row[:3],'bad arrival anchor')
             counts['records']+=len(rows)
             counts['tiles']+=1
     assert not expected,('missing cells or time slices',len(expected))

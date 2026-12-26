@@ -95,12 +95,15 @@ def indexed_profile(trip):
     return curve, [k[0] for k in curve], anchors
 
 
-def label_stops(calls, names, start, end):
+def label_stops(calls, names, start, end, anchors=None):
     # Include the first passenger call beyond the window, even on a long nonstop leg.
     arrivals = []
     for index, (code, arrival, departure) in enumerate(calls[1:], 1):
         if arrival > start and (arrival <= departure or index == len(calls)-1):
-            arrivals.append([arrival, names[code]])
+            item = [arrival, names[code]]
+            if anchors is not None and index < len(anchors) and anchors[index] is not None:
+                item.append(round(anchors[index], 2))
+            arrivals.append(item)
             if arrival >= end:
                 break
     return dict(arrivals=arrivals, destination=names[calls[-1][0]])

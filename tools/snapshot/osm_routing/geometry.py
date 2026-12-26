@@ -26,7 +26,7 @@ EARTH_M = math.pi * 6371008.8 / 180.0
 
 FLAG_DIRECTED = 1
 FLAG_OSM_ROUTED = 2
-ALGO_VERSION = 'v2.3-station-seam-continuity'
+ALGO_VERSION = 'v2.4-piecewise-track-continuity'
 
 # Known corridors where conventional Z/N/V passenger trains genuinely share
 # HSR-tagged passenger infrastructure (e.g., Qinshen passenger line, Hainan Ring).
@@ -277,6 +277,46 @@ def chord_bearing_to_end(coords: Sequence[Tuple[float, float]], target_m: float 
         if i == 0 and dist_m(x0, y0, xn, yn) >= 0.1:
             return bearing_deg(x0, y0, xn, yn)
     return 0.0
+
+
+def sanitize_way_zfolds(
+    coords: Sequence[Tuple[float, float]],
+    max_fold_m: float = 250.0,
+) -> List[Tuple[float, float]]:
+    """Remove single-way OSM mapper out-of-order node zig-zags (A -> C -> B -> D).
+
+    A real railway track inside one non-branching way cannot execute two
+    consecutive >100 deg hairpin turns within 250 m that resume the original
+    forward heading. Dropping the two out-of-order interior vertices restores
+    strict monotonic track geometry without altering genuine curves.
+    """
+    pts = list(coords)
+    changed = True
+    while changed and len(pts) >= 4:
+        changed = False
+        i = 1
+        while i + 2 < len(pts):
+            p0, p1, p2, p3 = pts[i - 1], pts[i], pts[i + 1], pts[i + 2]
+            d_mid = dist_m(p1[0], p1[1], p2[0], p2[1])
+            if 0.5 <= d_mid <= max_fold_m:
+                d_in = dist_m(p0[0], p0[1], p1[0], p1[1])
+                d_out = dist_m(p2[0], p2[1], p3[0], p3[1])
+                if d_in >= 0.5 and d_out >= 0.5:
+                    b_in = bearing_deg(p0[0], p0[1], p1[0], p1[1])
+                    b_mid = bearing_deg(p1[0], p1[1], p2[0], p2[1])
+                    b_out = bearing_deg(p2[0], p2[1], p3[0], p3[1])
+                    b_span = bearing_deg(p0[0], p0[1], p3[0], p3[1])
+                    if (
+                        angle_diff(b_in, b_mid) > 100.0
+                        and angle_diff(b_mid, b_out) > 100.0
+                        and angle_diff(b_in, b_out) < 45.0
+                        and angle_diff(b_in, b_span) < 45.0
+                    ):
+                        del pts[i:i + 2]
+                        changed = True
+                        continue
+            i += 1
+    return pts
 
 
 def strip_endpoint_hooks(

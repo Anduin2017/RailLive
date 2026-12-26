@@ -166,7 +166,7 @@ def query_window(day, start, west, south, east, north):
             for anchor in anchors_in_window:
                 anchor.extend(places[anchor[0]])
             item = dict(id=trip, number=number, day=date.fromordinal(service_day).isoformat(),
-                start=stops[0][2], end=stops[-1][1], curve=samples, **label_stops(stops,names,t,t+WINDOW),
+                start=stops[0][2], end=stops[-1][1], curve=samples, **label_stops(stops,names,t,t+WINDOW,anchors),
                 departures=anchors_in_window,
                 path=carriage_path(distances, coords, a, b, 90_000),
                 stops=[[names[s],arr,dep,s,*locations[s]] for s,arr,dep in stops[1:-1] if arr<t+WINDOW and dep>t and dep>arr])

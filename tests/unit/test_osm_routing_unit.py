@@ -108,6 +108,26 @@ class OsmRoutingModularUnitTest(unittest.TestCase):
             self.assertEqual(res_conv['hsrM'], 0.0)
             self.assertGreater(res_conv['convM'], 9500.0)
 
+    def test_sanitize_way_zfolds_removes_osm_mapper_backtrack_only(self):
+        # Exact Shanhaiguan 143.7 m out-of-order node Z-fold from OSM
+        zfold = [
+            (119.727729, 39.982112),
+            (119.721336, 39.979041),
+            (119.722778, 39.979708),
+            (119.718961, 39.977818),
+        ]
+        cleaned = geometry.sanitize_way_zfolds(zfold)
+        self.assertEqual(cleaned, [zfold[0], zfold[-1]])
+
+        # Genuine smooth 300 m radius curve must remain completely untouched
+        lat = 31.33
+        m_lon = 111320.0 * math.cos(math.radians(lat))
+        curve = [
+            (120.61 + 300.0 * math.sin(s / 300.0) / m_lon, lat + 300.0 * (1.0 - math.cos(s / 300.0)) / 111320.0)
+            for s in range(0, 301, 25)
+        ]
+        self.assertEqual(geometry.sanitize_way_zfolds(curve), curve)
+
 
 if __name__ == '__main__':
     unittest.main()

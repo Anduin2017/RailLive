@@ -249,16 +249,48 @@ const spaceTime = (() => {
     trim();pump();
   }
   function pathOf(refs,packs) {
-    const path=[];
+    const pieces=[];
+    let current=null, prevX=0, prevY=0, prevD=0;
     for(const [key,offset] of refs) {
       const {words,blocks}=packs.get(catalog.homes[key]);
       const start=blocks.get(key), end=start+words[start-1];
-      for(let i=start+(path.length?2:0);i<end;i+=2) {
+      if (end-start<4) continue;
+      const firstVertex=1+2*words[start];
+      const firstX=words[firstVertex], firstY=words[firstVertex+1];
+      const firstD=offset+words[start+1]/100;
+      let continuous=Boolean(current) && firstX===prevX && firstY===prevY && Math.abs(firstD-prevD)<=0.05;
+      if (continuous && current.length>=2) {
+        // Also split zero-gap station reversals (>104 deg U-turn at a shared vertex).
+        const lon0=firstX/1e7, lat0=firstY/1e7;
+        let inPt=null;
+        for (let k=current.length-2; k>=0; k--) {
+          if (current[k][1]!==lon0 || current[k][2]!==lat0) { inPt=current[k]; break; }
+        }
+        let outX=firstX, outY=firstY, hasOut=false;
+        for (let k=start+2; k<end; k+=2) {
+          const v=1+2*words[k];
+          if (words[v]!==firstX || words[v+1]!==firstY) { outX=words[v]; outY=words[v+1]; hasOut=true; break; }
+        }
+        if (inPt && hasOut) {
+          const cosLat=Math.max(0.15,Math.cos(lat0*Math.PI/180));
+          const ix=(lon0-inPt[1])*cosLat, iy=lat0-inPt[2];
+          const ox=((outX-firstX)/1e7)*cosLat, oy=(outY-firstY)/1e7;
+          const il=Math.hypot(ix,iy), ol=Math.hypot(ox,oy);
+          if (il>1e-10 && ol>1e-10 && (ix*ox+iy*oy)/(il*ol)<-0.25) continuous=false;
+        }
+      }
+      if (!continuous) {
+        current=[];
+        pieces.push(current);
+      }
+      for(let i=start+(continuous?2:0);i<end;i+=2) {
         const vertex=1+2*words[i];
-        path.push([offset+words[i+1]/100,words[vertex]/1e7,words[vertex+1]/1e7]);
+        const vx=words[vertex], vy=words[vertex+1], vd=offset+words[i+1]/100;
+        current.push([vd,vx/1e7,vy/1e7]);
+        prevX=vx; prevY=vy; prevD=vd;
       }
     }
-    return path;
+    return pieces;
   }
   function windowAt(time,b,rate,callback) {
     notify=callback;
@@ -299,26 +331,28 @@ const spaceTime = (() => {
         if(!dates.has(serviceDay))dates.set(serviceDay,liveTimeline.iso(midnight).slice(0,10));
         const run={id,number,midnight,day:dates.get(serviceDay),start,end,destination};
         const sec=(time-midnight)/1000;
-        let path=record.paths.get(row);
-        if(type!==2 && !path) {
-          path=pathOf(row[type===0?4:8],record.packs);
-          record.paths.set(row,path);
+        let pieces=record.paths.get(row);
+        if(type!==2 && !pieces) {
+          pieces=pathOf(row[type===0?4:8],record.packs);
+          record.paths.set(row,pieces);
         }
         if(type===0) {
+          if (!pieces.length) continue;
           if(fallback) {
             const at=peerDistance(row[3],sec);
-            if(at==null || at<path[0][0] || at>path.at(-1)[0])continue;
+            if(at==null || at<pieces[0][0][0] || at>pieces.at(-1).at(-1)[0])continue;
           }
           const flags=row[8]||0;
-          runs.push({...run,curve:row[3],path,departures:row[5],arrivals:row[6],stops:row[7],
+          runs.push({...run,curve:row[3],pieces,departures:row[5],arrivals:row[6],stops:row[7],
             directedTrack:Boolean(flags&1),osmRouted:Boolean(flags&2)});
         } else if(type===1) {
+          if (!pieces.length) continue;
           const flags=row[10]||0;
-          const leg={...run,seq:row[3],start:row[4],end:row[5],kind:row[6],length:row[7],path,next:row[9],
+          const leg={...run,seq:row[3],start:row[4],end:row[5],kind:row[6],length:row[7],pieces,next:row[9],
             directedTrack:Boolean(flags&1),osmRouted:Boolean(flags&2)};
           if(fallback) {
             const pose=displayMotion(leg,sec);
-            if(!pose || pose.at<leg.path[0][0] || pose.at>leg.path.at(-1)[0])continue;
+            if(!pose || pose.at<pieces[0][0][0] || pose.at>pieces.at(-1).at(-1)[0])continue;
           }
           display.push(leg);
         } else stationCalls.push({...run,origin:row[3]===0,terminal:row[5]==='terminal',stop:row[4]});
@@ -328,7 +362,7 @@ const spaceTime = (() => {
     for(const cell of previous.keys())if(!onScreen.has(cell))previous.delete(cell);
     stats.complete=ready===visible.length;
     stats.visible=visible.length;
-    stats.peakPreparedPoints=Math.max(stats.peakPreparedPoints||0,[...runs,...display].reduce((n,r)=>n+r.path.length,0));
+    stats.peakPreparedPoints=Math.max(stats.peakPreparedPoints||0,[...runs,...display].reduce((n,r)=>n+r.pieces.reduce((m,p)=>m+p.length,0),0));
     if(!ready && visible.length && !runs.length && !display.length && !stationCalls.length)return null;
     const modeled=new Set(runs.map(r=>r.id+'/'+r.day));
     const effectiveViewDay=projectDay(day);

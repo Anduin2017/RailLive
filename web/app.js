@@ -337,16 +337,28 @@ function setRoute(trip, focusView = followView.trip) {
         addLine(leg.path.map(([,x,y])=>toMapCoordinates([x,y])),true);
       } else if (trip.inferredLegs) {
         const span=trip.inferredLegs[seq];
-        if (span) addLine(trip.geometry.slice(span[0],span[1]+1).map(toMapCoordinates),true);
+        if (span) {
+          const matched=trip.matchedPath?.stops;
+          const a=matched?.[seq]?.at, b=matched?.[seq+1]?.at;
+          if (trip.matchedPath?.path?.betweenPieces && a!=null && b!=null && b>a) {
+            for (const coords of trip.matchedPath.path.betweenPieces(a,b)) addLine(coords.map(toMapCoordinates),true);
+          } else {
+            addLine(trip.geometry.slice(span[0],span[1]+1).map(toMapCoordinates),true);
+          }
+        }
       } else if (trip.matchedPath) {
         const {path,stops:matched}=trip.matchedPath;
         const a=matched[seq].at,b=matched[seq+1].at;
-        if (a!==null && b!==null && b>a) addLine(path.between(a,b).map(toMapCoordinates),false);
+        if (a!==null && b!==null && b>a) {
+          for (const coords of path.betweenPieces(a,b)) addLine(coords.map(toMapCoordinates),false);
+        }
       }
     }
   } else if (trip.matchedPath?.stops[0].at!=null && trip.matchedPath.stops.at(-1).at!=null) {
     const {path,stops:matched}=trip.matchedPath;
-    addLine(path.between(matched[0].at,matched.at(-1).at).map(toMapCoordinates),false);
+    for (const coords of path.betweenPieces(matched[0].at,matched.at(-1).at)) addLine(coords.map(toMapCoordinates),false);
+  } else if (trip.matchedPath?.path?.pieces?.length) {
+    for (const piece of trip.matchedPath.path.pieces) addLine(piece.map(([,x,y])=>toMapCoordinates([x,y])),false);
   } else {
     addLine(trip.geometry ? trip.geometry.map(toMapCoordinates) : stops.map(s=>s.position),!trip.geometry);
   }
