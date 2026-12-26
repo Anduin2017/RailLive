@@ -313,6 +313,62 @@ class OsmRoutingUnitTest(unittest.TestCase):
             min_lat = min(y for _, y in res['coords'])
             self.assertGreater(min_lat, lat - 100.0 / m_lat)
 
+    def test_station_endpoints_do_not_shortcut_at_approach_switch_or_stripped_hook(self):
+        # Synthetic HSR double-track 0..10 km with intermediate station at x=5 km and
+        # OSM turnout splits 300 m before (4.7 km) and 300 m after (5.3 km) the station.
+        # Even with a 250 m corridor offset (making edge cost/m > 1.1) and a stripped
+        # station-pin hook, A* must route all the way into the station center so incoming
+        # and outgoing chunks weld seamlessly (<= 20 m) instead of leaving a 600 m hole.
+        with TemporaryDirectory() as tmp:
+            arc = Path(tmp) / 'station_seam.ndjson.xz'
+            lat = 22.54
+            m_lon = 111320.0 * math.cos(math.radians(lat))
+            m_lat = 111320.0
+            lon_at = lambda x_m: 114.00 + x_m / m_lon
+
+            def seg(x0, x1, y_m):
+                return [(lon_at(x0), lat + y_m / m_lat), (lon_at(x1), lat + y_m / m_lat)]
+
+            # North (left-hand Eastbound) & South (Westbound) main tracks split at 4.7 km and 5.3 km,
+            # plus a north siding loop branching at 4.7 km..5.3 km.
+            lines = []
+            for y_m in (2.5, -2.5):
+                lines.append(('rail', {'type': 'HSR', 'service': 'main', 'speed': 300}, seg(0, 4700, y_m)))
+                lines.append(('rail', {'type': 'HSR', 'service': 'main', 'speed': 300}, seg(4700, 5300, y_m)))
+                lines.append(('rail', {'type': 'HSR', 'service': 'main', 'speed': 300}, seg(5300, 10000, y_m)))
+            lines.append(('rail', {'type': 'YARD', 'service': 'siding'}, [
+                (lon_at(4700), lat + 2.5 / m_lat),
+                (lon_at(4820), lat + 16.0 / m_lat),
+                (lon_at(5180), lat + 16.0 / m_lat),
+                (lon_at(5300), lat + 2.5 / m_lat),
+            ]))
+            _write_synthetic_archive(arc, lines)
+            graph = ort.OsmRailGraph(arc)
+
+            station_pin = (lon_at(5000), lat)
+            # Incoming reference offset 220 m south (raises dev_w > 1.15) with a 240 m station-pin hook
+            in_ref = [
+                (lon_at(0), lat - 220.0 / m_lat),
+                (lon_at(2500), lat - 220.0 / m_lat),
+                (lon_at(4760), lat - 220.0 / m_lat),
+                station_pin,
+            ]
+            out_ref = [
+                station_pin,
+                (lon_at(5240), lat - 220.0 / m_lat),
+                (lon_at(7500), lat - 220.0 / m_lat),
+                (lon_at(10000), lat - 220.0 / m_lat),
+            ]
+            res_in = graph.match_corridor(in_ref, train_class='hsr_strict', stop_coords=[station_pin])
+            res_out = graph.match_corridor(out_ref, train_class='hsr_strict', stop_coords=[station_pin])
+            self.assertTrue(res_in['ok'], res_in)
+            self.assertTrue(res_out['ok'], res_out)
+            end_in = res_in['coords'][-1]
+            start_out = res_out['coords'][0]
+            self.assertLessEqual(ort.dist_m(end_in[0], end_in[1], station_pin[0], station_pin[1]), 20.0, end_in)
+            self.assertLessEqual(ort.dist_m(start_out[0], start_out[1], station_pin[0], station_pin[1]), 20.0, start_out)
+            self.assertLessEqual(ort.dist_m(end_in[0], end_in[1], start_out[0], start_out[1]), 20.0)
+
     def test_snapshot_osm_routing_coverage_and_invariants(self):
         db_path = ROOT / 'build/app/data/osm-routes.sqlite'
         if not db_path.is_file():
@@ -392,6 +448,38 @@ class OsmRoutingUnitTest(unittest.TestCase):
                     km = ort.polyline_length_m(coords) / 1000.0
                     self.assertTrue(lo_km <= km <= hi_km, f'({tid}, {seq}) km={km:.1f} outside [{lo_km},{hi_km}]')
                     self.assertIsNone(find_hairpin_excursion(coords), f'({tid}, {seq}) still has hairpin!')
+            # Regression: station-seam continuity must eliminate the old 426 m median A* shortcut hole
+            # nationwide and collapse flagship seams (e.g. G6525 at Futian was 215 m).
+            both_osm_gaps = []
+            for _, track_blob, spans_blob in db.execute('SELECT shape, track, spans FROM shape_routes'):
+                _, coords = ort.unpack_track_arrays(track_blob)
+                spans = ort.unpack_json_raw(spans_blob)
+                for a, b in zip(spans, spans[1:]):
+                    if abs(b[2] - a[3]) < 1.0 and b[0] == a[1] + 1 and a[4] in (2, 3) and b[4] in (2, 3):
+                        p0, p1 = coords[a[1]], coords[b[0]]
+                        both_osm_gaps.append(ort.dist_m(p0[0], p0[1], p1[0], p1[1]))
+            if both_osm_gaps:
+                both_osm_gaps.sort()
+                med_gap = both_osm_gaps[len(both_osm_gaps) // 2]
+                p90_gap = both_osm_gaps[int(len(both_osm_gaps) * 0.90)]
+                self.assertLessEqual(med_gap, 80.0, f'Median both-OSM station seam regressed: {med_gap:.1f}m')
+                self.assertLessEqual(p90_gap, 350.0, f'P90 both-OSM station seam regressed: {p90_gap:.1f}m')
+            g6525_row = db.execute('SELECT track, spans FROM shape_routes WHERE shape=?', ('shape-2902',)).fetchone()
+            self.assertIsNotNone(g6525_row)
+            _, g6525_coords = ort.unpack_track_arrays(g6525_row[0])
+            g6525_spans = ort.unpack_json_raw(g6525_row[1])
+            g6525_max_gap = max(
+                (
+                    ort.dist_m(
+                        g6525_coords[a[1]][0], g6525_coords[a[1]][1],
+                        g6525_coords[b[0]][0], g6525_coords[b[0]][1],
+                    )
+                    for a, b in zip(g6525_spans, g6525_spans[1:])
+                    if abs(b[2] - a[3]) < 1.0 and b[0] == a[1] + 1
+                ),
+                default=0.0,
+            )
+            self.assertLessEqual(g6525_max_gap, 60.0, f'G6525 Futian seam regressed: {g6525_max_gap:.1f}m')
 
 
 if __name__ == '__main__':

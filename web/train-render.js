@@ -126,20 +126,43 @@ function usesSyntheticLeftOffset(meta) {
   return !(meta.directedTrack || meta.osmRouted || meta.trackAligned);
 }
 
+function geoDistM(a,b) {
+  const cosLat=Math.max(0.15,Math.cos(((a[1]+b[1])*0.5)*Math.PI/180));
+  return 111320*Math.hypot((b[0]-a[0])*cosLat,b[1]-a[1]);
+}
+
+function bearingDeltaDeg(a,b) {
+  const d=Math.abs(a-b)%360;
+  return d>180 ? 360-d : d;
+}
+
+// Evaluate a tangent chord at s without bridging across a disjoint track seam.
+function safeChord(pointAt,s,span,limit) {
+  const p=pointAt(s), a=pointAt(s+span), b=pointAt(s-span);
+  const fwdOk=geoDistM(p,a)<=limit, bwdOk=geoDistM(p,b)<=limit;
+  if (fwdOk && bwdOk) return [b,a,p];
+  if (fwdOk) return [p,a,p];
+  if (bwdOk) return [b,p,p];
+  return null;
+}
+
 function leftTrackCurve(pointAt,metaOrOffset=true) {
   const offset=typeof metaOrOffset==='number' ? metaOrOffset
     : usesSyntheticLeftOffset(typeof metaOrOffset==='object' ? metaOrOffset : null) && metaOrOffset ? railLeftOffsetMeters : 0;
   if (!offset) return pointAt;
   const halfWindow=60;
   return s=>{
-    const p=pointAt(s);
-    let a=pointAt(s+halfWindow), b=pointAt(s-halfWindow);
+    let chord=safeChord(pointAt,s,halfWindow,Math.max(80,halfWindow*2.2));
+    if (!chord) return pointAt(s);
+    let [from,to,p]=chord;
     const cosLat=Math.max(0.15,Math.cos(p[1]*Math.PI/180));
-    let tx=(a[0]-b[0])*cosLat, ty=a[1]-b[1];
+    let tx=(to[0]-from[0])*cosLat, ty=to[1]-from[1];
     let len=Math.hypot(tx,ty);
     if (len<1e-10) {
-      a=pointAt(s+15); b=pointAt(s-15);
-      tx=(a[0]-b[0])*cosLat; ty=a[1]-b[1];
+      chord=safeChord(pointAt,s,15,40);
+      if (!chord) return p;
+      [from,to,p]=chord;
+      tx=(to[0]-from[0])*cosLat; ty=to[1]-from[1];
       len=Math.hypot(tx,ty);
     }
     if (len<1e-10) return p;
@@ -149,8 +172,10 @@ function leftTrackCurve(pointAt,metaOrOffset=true) {
 }
 
 function trackBearingAt(pointAt,s,span=30) {
-  const p=pointAt(s), a=pointAt(s+span), b=pointAt(s-span);
-  const dx=(a[0]-b[0])*Math.cos(p[1]*Math.PI/180), dy=a[1]-b[1];
+  const chord=safeChord(pointAt,s,span,Math.max(35,span*2.2));
+  if (!chord) return null;
+  const [from,to,p]=chord;
+  const dx=(to[0]-from[0])*Math.cos(p[1]*Math.PI/180), dy=to[1]-from[1];
   if (dx===0 && dy===0) return null;
   return Math.atan2(dx,dy)*180/Math.PI;
 }
@@ -189,14 +214,63 @@ function trainCarriages(head,at,pointAt,first=-Infinity,scale=1) {
   const cars=Math.max(5,Math.min(24,Math.round(desiredPx/stepPx)));
   const pitch=stepPx*metresPerPx;
   const tangentSpan=Math.max(12,pitch*0.45);
+  const jumpLimit=Math.max(30,pitch*2.2);
   const {id,day,state,parked,prefix,opacity}=head.properties;
+  let prevCoord=head.geometry.coordinates;
+  let prevBearing=head.properties.bearing;
+  let extrapolate=null;
+  const startExtrapolate=()=>{
+    const cosLat=Math.max(0.15,Math.cos(prevCoord[1]*Math.PI/180));
+    let dx,dy,bearing=prevBearing;
+    if (parts.length>=2) {
+      const ahead=parts[parts.length-2].geometry.coordinates;
+      dx=prevCoord[0]-ahead[0];
+      dy=prevCoord[1]-ahead[1];
+    } else {
+      const look=Math.max(12,pitch);
+      const ahead=pointAt(at+look);
+      if (geoDistM(prevCoord,ahead)<=Math.max(30,look*2.2)) {
+        dx=prevCoord[0]-ahead[0];
+        dy=prevCoord[1]-ahead[1];
+        if (dx || dy) bearing=Math.atan2(-dx*cosLat,-dy)*180/Math.PI;
+      } else {
+        const rad=(prevBearing ?? 0)*Math.PI/180;
+        dx=-Math.sin(rad)/(111320*cosLat);
+        dy=-Math.cos(rad)/111320;
+      }
+    }
+    const normM=111320*Math.hypot(dx*cosLat,dy);
+    if (normM<1e-6) return null;
+    const stepScale=pitch/normM;
+    return {stepLon:dx*stepScale,stepLat:dy*stepScale,bearing};
+  };
   for (let car=1;car<cars;car++) {
     const s=at-car*pitch;
     if (s<first) break;
-    const coord=pointAt(s);
-    const bearing=trackBearingAt(pointAt,s,tangentSpan) ?? head.properties.bearing;
+    let coord,bearing;
+    if (extrapolate) {
+      coord=[prevCoord[0]+extrapolate.stepLon,prevCoord[1]+extrapolate.stepLat];
+      bearing=extrapolate.bearing;
+    } else {
+      const candidate=pointAt(s);
+      const stepM=geoDistM(prevCoord,candidate);
+      const candBearing=trackBearingAt(pointAt,s,tangentSpan) ?? prevBearing;
+      const sharpFlip=pitch<=60 && Number.isFinite(prevBearing) && Number.isFinite(candBearing)
+        && bearingDeltaDeg(prevBearing,candBearing)>100;
+      if (stepM>jumpLimit || sharpFlip) {
+        extrapolate=startExtrapolate();
+        if (!extrapolate) break;
+        coord=[prevCoord[0]+extrapolate.stepLon,prevCoord[1]+extrapolate.stepLat];
+        bearing=extrapolate.bearing;
+      } else {
+        coord=candidate;
+        bearing=candBearing;
+      }
+    }
     parts.push({type:'Feature',geometry:{type:'Point',coordinates:coord},
       properties:{car,id,day,state,parked,bearing,prefix,opacity:opacity ?? 1}});
+    prevCoord=coord;
+    prevBearing=bearing;
   }
   return parts;
 }

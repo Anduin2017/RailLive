@@ -53,6 +53,46 @@ def _trim_edge(coords: List[Tuple[float, float]], pt: Tuple[float, float], keep_
     return coords[:best_i + 1] + [proj]
 
 
+ENDPOINT_ALONG_WEIGHT = 4.0
+ENDPOINT_CROSS_WEIGHT = 1.2
+
+
+def _project_point_on_edge(
+    edge: DirEdge,
+    target_pt: Tuple[float, float],
+) -> Tuple[float, float, Tuple[float, float]]:
+    """Return (dist_m, frac_along_edge, proj_pt) from target_pt onto edge."""
+    best_d = 1e9
+    best_s = 0.0
+    best_pt = edge.coords[0]
+    acc = 0.0
+    for a, b in zip(edge.coords, edge.coords[1:]):
+        seg_l = dist_m(a[0], a[1], b[0], b[1])
+        d, t = point_seg_dist_m(target_pt[0], target_pt[1], a[0], a[1], b[0], b[1])
+        if d < best_d:
+            best_d = d
+            best_s = acc + t * seg_l
+            best_pt = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+        acc += seg_l
+    return best_d, best_s / max(1e-6, edge.length_m), best_pt
+
+
+def _endpoint_penalty(
+    proj_pt: Tuple[float, float],
+    target_pt: Tuple[float, float],
+    brg_deg: float,
+    along_w: float = ENDPOINT_ALONG_WEIGHT,
+    cross_w: float = ENDPOINT_CROSS_WEIGHT,
+) -> float:
+    """Penalize longitudinal shortfall >> station track cost while keeping lateral offset mild."""
+    dx, dy = meters_xy(target_pt[0], target_pt[1], proj_pt[0], proj_pt[1])
+    rad = math.radians(brg_deg)
+    ux, uy = math.sin(rad), math.cos(rad)
+    along = abs(dx * ux + dy * uy)
+    cross = abs(dx * (-uy) + dy * ux)
+    return along * along_w + cross * cross_w
+
+
 def _pass1_class_weight(tier: str, edge: DirEdge, at_stop: bool) -> float:
     is_yard = edge.rail_type == 'YARD' or edge.service in ('siding', 'yard', 'crossover', 'spur')
     if tier == 'hsr_strict':
@@ -195,17 +235,20 @@ class _CorridorContext:
         self,
         primary: Tuple[float, float],
         secondary: Optional[Tuple[float, float]],
+        brg_deg: float,
         radius_m: float,
-    ) -> List[Tuple[float, float, int]]:
-        merged: Dict[int, Tuple[float, float]] = {}
-        for d, frac, eid in self.graph.nearby_edges(primary[0], primary[1], radius_m):
-            if eid not in merged or d < merged[eid][0]:
-                merged[eid] = (d, frac)
+    ) -> List[Tuple[float, float, float, int]]:
+        """Collect candidate edges near primary (plus fallback secondary), always scored against primary."""
+        eids = {eid for _, _, eid in self.graph.nearby_edges(primary[0], primary[1], radius_m)}
         if secondary is not None:
-            for d, frac, eid in self.graph.nearby_edges(secondary[0], secondary[1], radius_m):
-                if eid not in merged or d < merged[eid][0]:
-                    merged[eid] = (d, frac)
-        return [(d, frac, eid) for eid, (d, frac) in merged.items()]
+            for _, _, eid in self.graph.nearby_edges(secondary[0], secondary[1], radius_m):
+                eids.add(eid)
+        out: List[Tuple[float, float, float, int]] = []
+        for eid in eids:
+            d, frac, proj_pt = _project_point_on_edge(self.graph.edges[eid], primary)
+            pen = _endpoint_penalty(proj_pt, primary, brg_deg)
+            out.append((pen, d, frac, eid))
+        return out
 
     def tier_rank(self, eid: int) -> int:
         rt = self.graph.edges[eid].rail_type
@@ -337,21 +380,23 @@ def _run_pass1(ctx: _CorridorContext) -> dict:
     edges = ctx.graph.edges
     ep_rad = 600.0 if ctx.gtfs_len >= 1000.0 else 400.0
     raw_starts = [
-        (d, frac, eid) for d, frac, eid in ctx.endpoint_nearby_edges(ctx.start_pt, ctx.start_alt_pt, ep_rad)
+        (pen, d, frac, eid)
+        for pen, d, frac, eid in ctx.endpoint_nearby_edges(ctx.start_pt, ctx.start_alt_pt, ctx.start_brg, ep_rad)
         if angle_diff(edges[eid].out_bearing, ctx.start_brg) <= 80.0
     ]
     raw_goals = [
-        (d, frac, eid) for d, frac, eid in ctx.endpoint_nearby_edges(ctx.end_pt, ctx.end_alt_pt, ep_rad)
+        (pen, d, frac, eid)
+        for pen, d, frac, eid in ctx.endpoint_nearby_edges(ctx.end_pt, ctx.end_alt_pt, ctx.end_brg, ep_rad)
         if angle_diff(edges[eid].in_bearing, ctx.end_brg) <= 80.0
     ]
     if not raw_starts or not raw_goals:
         return {'ok': False, 'reason': 'no_endpoints'}
 
-    raw_starts.sort(key=lambda item: (ctx.tier_rank(item[2]), item[0]))
-    raw_goals.sort(key=lambda item: (ctx.tier_rank(item[2]), item[0]))
+    raw_starts.sort(key=lambda item: (ctx.tier_rank(item[3]), item[0]))
+    raw_goals.sort(key=lambda item: (ctx.tier_rank(item[3]), item[0]))
     start_cands = raw_starts[:96]
-    goal_cands = {eid: (d, frac) for d, frac, eid in raw_goals[:120]}
-    start_cand_map = {eid: (d, frac) for d, frac, eid in start_cands}
+    goal_cands = {eid: (pen, frac) for pen, _, frac, eid in raw_goals[:120]}
+    start_cand_map = {eid: (pen, frac) for pen, _, frac, eid in start_cands}
     edge_cache: Dict[int, Optional[Tuple[float, float]]] = {}
 
     def cached_edge_cost(eid: int) -> Optional[Tuple[float, float]]:
@@ -395,11 +440,11 @@ def _run_pass1(ctx: _CorridorContext) -> dict:
     best_cost: Dict[int, float] = {}
     parent: Dict[int, Optional[int]] = {}
     heap: List[Tuple[float, float, int]] = []
-    for d, frac, eid in start_cands:
+    for pen, _, frac, eid in start_cands:
         ec = cached_edge_cost(eid)
         if ec is None:
             continue
-        init_c = d * 1.1 + ec[0] * max(0.05, 1.0 - frac)
+        init_c = pen + ec[0] * max(0.05, 1.0 - frac)
         if init_c < best_cost.get(eid, 1e18):
             best_cost[eid] = init_c
             parent[eid] = None
@@ -419,10 +464,10 @@ def _run_pass1(ctx: _CorridorContext) -> dict:
             break
         visited += 1
         if eid in goal_cands:
-            gd, gfrac = goal_cands[eid]
+            gpen, gfrac = goal_cands[eid]
             ec = cached_edge_cost(eid)
             tail_save = (ec[0] * (1.0 - gfrac)) if ec else 0.0
-            tot = c - tail_save + gd * 1.1
+            tot = c - tail_save + gpen
             if tot < goal_best:
                 goal_best, goal_eid = tot, eid
         for nxt_id, turn_pen in ctx.graph.turn_adj[eid]:
@@ -468,12 +513,14 @@ def _run_pass2_pure(
         return False
 
     raw_starts = [
-        (d, frac, eid) for d, frac, eid in ctx.endpoint_nearby_edges(ctx.start_pt, ctx.start_alt_pt, 600.0)
+        (pen, d, frac, eid)
+        for pen, d, frac, eid in ctx.endpoint_nearby_edges(ctx.start_pt, ctx.start_alt_pt, ctx.start_brg, 600.0)
         if edge_allowed(edges[eid])
         and (relax_bearings or angle_diff(edges[eid].out_bearing, ctx.start_brg) <= 95.0)
     ]
     raw_goals = [
-        (d, frac, eid) for d, frac, eid in ctx.endpoint_nearby_edges(ctx.end_pt, ctx.end_alt_pt, 600.0)
+        (pen, d, frac, eid)
+        for pen, d, frac, eid in ctx.endpoint_nearby_edges(ctx.end_pt, ctx.end_alt_pt, ctx.end_brg, 600.0)
         if edge_allowed(edges[eid])
         and (relax_bearings or angle_diff(edges[eid].in_bearing, ctx.end_brg) <= 95.0)
     ]
@@ -481,17 +528,17 @@ def _run_pass2_pure(
         return {'ok': False, 'reason': 'no_pure_endpoints'}
 
     raw_starts.sort(key=lambda item: (
-        ctx.tier_rank(item[2]),
-        0 if angle_diff(edges[item[2]].out_bearing, ctx.start_brg) <= 95.0 else 1,
+        ctx.tier_rank(item[3]),
+        0 if angle_diff(edges[item[3]].out_bearing, ctx.start_brg) <= 95.0 else 1,
         item[0],
     ))
     raw_goals.sort(key=lambda item: (
-        ctx.tier_rank(item[2]),
-        0 if angle_diff(edges[item[2]].in_bearing, ctx.end_brg) <= 95.0 else 1,
+        ctx.tier_rank(item[3]),
+        0 if angle_diff(edges[item[3]].in_bearing, ctx.end_brg) <= 95.0 else 1,
         item[0],
     ))
     start_cands = raw_starts[:96]
-    goal_cands = {eid: (d, frac) for d, frac, eid in raw_goals[:120]}
+    goal_cands = {eid: (pen, frac) for pen, _, frac, eid in raw_goals[:120]}
 
     eff_max_ratio = min(max_ratio, 1.15) if relax_bearings else max_ratio
     cost_cap = ctx.gtfs_len * eff_max_ratio * 1.35 + 6000.0
@@ -524,11 +571,11 @@ def _run_pass2_pure(
         edge_w_cache[eid] = w
         return w
 
-    for d, frac, eid in start_cands:
+    for pen, _, frac, eid in start_cands:
         w = pure_edge_cost(eid)
         ee = edges[eid]
         rev_pen = 600.0 if (relax_bearings and angle_diff(ee.out_bearing, ctx.start_brg) > 95.0) else 0.0
-        init_c = d + rev_pen + w * max(0.05, 1.0 - frac)
+        init_c = pen + rev_pen + w * max(0.05, 1.0 - frac)
         if init_c < best_cost.get(eid, 1e18):
             best_cost[eid] = init_c
             parent[eid] = None
@@ -547,10 +594,10 @@ def _run_pass2_pure(
             break
         visited += 1
         if eid in goal_cands:
-            gd, gfrac = goal_cands[eid]
+            gpen, gfrac = goal_cands[eid]
             tail_save = pure_edge_cost(eid) * (1.0 - gfrac)
             g_rev_pen = 600.0 if (relax_bearings and angle_diff(edges[eid].in_bearing, ctx.end_brg) > 95.0) else 0.0
-            tot = c - tail_save + gd + g_rev_pen
+            tot = c - tail_save + gpen + g_rev_pen
             if tot < goal_best:
                 goal_best, goal_eid = tot, eid
         for nxt_id, turn_pen in ctx.graph.turn_adj[eid]:
