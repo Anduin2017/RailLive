@@ -381,11 +381,126 @@ const spaceTime = (() => {
       complete:ready===visible.length};
     return assembled;
   }
+  async function loadSpotRange({lon, lat, radiusM = 150, dateStr, startSec = 0, endSec = 86400, signal, onChunk}) {
+    if (!catalog) await init();
+    if (!catalog || !manifest) throw Error('时空索引尚未就绪');
+    const dayMidnight = parseBeijingMidnight(dateStr);
+    if (!Number.isFinite(dayMidnight)) throw Error('无效日期');
+    const dayIdx = Math.floor((dayMidnight - catalog.base) / dayMs);
+    const span = manifest.step;
+    const dLat = radiusM / 111320;
+    const dLon = dLat / Math.max(0.15, Math.cos(lat * Math.PI / 180));
+    const x0 = Math.floor((lon - dLon) / span), x1 = Math.floor((lon + dLon) / span);
+    const y0 = Math.floor((lat - dLat) / span), y1 = Math.floor((lat + dLat) / span);
+    const s0 = Math.max(0, Math.floor(startSec / 300));
+    const s1 = Math.min(287, Math.floor(Math.max(startSec, endSec - 1) / 300));
+    const queue = [];
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cy = y0; cy <= y1; cy++) {
+        const cell = cx + '_' + cy;
+        if (!catalog.cells[cell]) continue;
+        for (let slot = s0; slot <= s1; slot++) {
+          const key = slotKey(cell, slot);
+          if (key) queue.push({slot, key});
+        }
+      }
+    }
+    const totalSlots = queue.length;
+    const packMemo = new Map();
+    const packPending = new Map();
+    async function loadPack(home) {
+      if (packMemo.has(home)) return packMemo.get(home);
+      const cachedPack = touch('g/' + home, true);
+      if (cachedPack?.data) {
+        packMemo.set(home, cachedPack.data);
+        return cachedPack.data;
+      }
+      if (!packPending.has(home)) {
+        const p = read(base + 'g/' + home + '.gz', signal).then(v => {
+          packMemo.set(home, v.data);
+          if (!cache.has('g/' + home)) {
+            cache.set('g/' + home, v);
+            stats.bytes += v.size;
+            trim();
+          }
+          return v.data;
+        }).finally(() => packPending.delete(home));
+        packPending.set(home, p);
+      }
+      return packPending.get(home);
+    }
+    let cursor = 0, done = 0;
+    const dateMemo = new Map();
+    async function worker() {
+      while (cursor < queue.length) {
+        if (signal?.aborted) return;
+        const job = queue[cursor++];
+        const cachedTile = touch(job.key, false);
+        const rows = cachedTile?.data || (await read(base + job.key + '.gz', signal)).data;
+        if (signal?.aborted) return;
+        const activeRows = [];
+        const homesNeeded = new Set();
+        for (const row of rows) {
+          const rowType = row[0];
+          if (rowType !== 0 && rowType !== 1) continue;
+          const runId = row[1], offset = row[2];
+          const meta = catalog.runs[runId];
+          if (!meta) continue;
+          const serviceDay = dayIdx - offset;
+          const effectiveDay = projectDay(serviceDay);
+          if (!catalog.services[meta[1]].has(effectiveDay)) continue;
+          const refs = rowType === 0 ? row[4] : row[8];
+          if (!refs?.length) continue;
+          for (const [blockId] of refs) homesNeeded.add(catalog.homes[blockId]);
+          activeRows.push({rowType, runId, meta, serviceDay, row, refs});
+        }
+        const entries = [];
+        if (activeRows.length) {
+          const packs = new Map();
+          await Promise.all([...homesNeeded].map(async home => {
+            packs.set(home, await loadPack(home));
+          }));
+          if (signal?.aborted) return;
+          for (const item of activeRows) {
+            const pieces = pathOf(item.refs, packs);
+            if (!pieces.length) continue;
+            const midnight = catalog.base + item.serviceDay * dayMs;
+            let serviceDate = dateMemo.get(item.serviceDay);
+            if (!serviceDate) {
+              serviceDate = formatBeijingDate(midnight);
+              dateMemo.set(item.serviceDay, serviceDate);
+            }
+            entries.push({
+              rowType: item.rowType,
+              id: item.runId,
+              number: item.meta[0],
+              destination: item.meta[4],
+              serviceDate,
+              midnight,
+              slot: job.slot,
+              row: item.row,
+              pieces
+            });
+          }
+        }
+        done++;
+        if (onChunk) onChunk({done, total: totalSlots, entries});
+      }
+    }
+    const workers = Array.from({length: Math.min(10, Math.max(1, totalSlots))}, () => worker());
+    await Promise.all(workers);
+    return {
+      dayMidnight,
+      totalSlots,
+      extended: catalog.horizonDay !== null && dayIdx > catalog.horizonDay,
+      covered: catalog.days.has(projectDay(dayIdx))
+    };
+  }
   function reset() {
     for(const c of pending.values())c.abort();
     desired.clear();attempted.clear();previous.clear();visible=[];plan=[];assembled=null;lastPlan='';previousCenter=null;pan=[0,0];trim();
   }
   // Fetch version and calendar while the base map initializes.
   init();
-  return {windowAt,reset,stats,horizon(){return catalog?.horizonInfo || null;},get outdated(){return outdated;}};
+  return {windowAt,loadSpotRange,reset,stats,horizon(){return catalog?.horizonInfo || null;},get outdated(){return outdated;}};
 })();

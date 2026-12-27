@@ -97,6 +97,7 @@
   <script defer src="./sheet-control.js"></script>
   <script defer src="./station-view.js"></script>
   <script defer src="./gps-locate.js"></script>
+  <script defer src="./spotter.js"></script>
   <script defer src="./app.js"></script>
   <script defer src="./catalog.js"></script>
 </head>
@@ -104,6 +105,7 @@
   <div id="map" aria-label="铁路地图"></div>
   <div id="gps-status" class="gps-status" role="status" aria-live="polite" hidden></div>
   <div id="gps-train-pill" class="gps-train-pill" role="region" aria-label="附近同向列车" hidden></div>
+  <div id="spotter-pick-banner" class="spotter-pick-banner" role="status" aria-live="polite" hidden></div>
   <div id="routing-debug-pill" class="routing-debug-pill" role="status" hidden></div>
   <div class="basemap-control">
     <div class="basemap-switcher" role="group" aria-label="地图视图">
@@ -185,6 +187,7 @@
         <button type="submit">搜索</button>
       </div>
     </form>
+    <div id="showcase-strip" class="showcase-strip" aria-label="2m 实景奇观直达"></div>
     <div class="station-panel-switch" role="group" aria-label="车站信息">
       <button type="button" data-station-view="details" aria-pressed="true">车站详情</button>
       <button type="button" data-station-view="board" aria-pressed="false">到发时刻</button>

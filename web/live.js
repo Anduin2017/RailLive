@@ -395,6 +395,7 @@ const liveTimeline = (() => {
     get playbackRate() { return direction*speed; },
     get playing() { return direction !== 0; },
     jump(time) { setClock(time, 0); },
+    playAt(time, playbackSpeed = 1) { speed = playbackSpeed; speedInput.value = String(playbackSpeed); setClock(time, 1); },
     replay(time) { speed = 8; speedInput.value = '8'; setClock(time, 1); },
     attachBoard(host, update) {
       board = {host, update};
