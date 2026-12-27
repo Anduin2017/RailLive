@@ -64,7 +64,7 @@ async def check_desktop(ev, wait):
       }
     })()""")
     await wait("!!document.querySelector('#spotter-body .spotter-row') && !document.querySelector('.spotter-status')?.textContent.includes('正在扫描')")
-    scan_150 = await ev("""({
+    scan_350 = await ev("""({
       rows: document.querySelectorAll('#spotter-body .spotter-row').length,
       hits: railSpotter.hits.length,
       spotParam: new URLSearchParams(location.search).get('spot'),
@@ -74,27 +74,27 @@ async def check_desktop(ev, wait):
       hasOverlay: !!map.getSource('spotter-overlay'),
       firstText: document.querySelector('#spotter-body .spotter-row')?.textContent || '',
     })""")
-    assert scan_150['rows'] >= 5 and scan_150['rows'] == scan_150['hits'], scan_150
-    assert scan_150['spotParam'] and scan_150['dateParam'] == '2026-12-28', scan_150
-    assert scan_150['bannerHidden'] and scan_150['btnState'] == 'active' and scan_150['hasOverlay'], scan_150
+    assert scan_350['rows'] >= 40 and scan_350['rows'] == scan_350['hits'], scan_350
+    assert scan_350['spotParam'] and scan_350['spotParam'].endswith(',350') and scan_350['dateParam'] == '2026-12-28', scan_350
+    assert scan_350['bannerHidden'] and scan_350['btnState'] == 'active' and scan_350['hasOverlay'], scan_350
 
-    # 4. Radius refinement (50m <= 150m <= 350m) & class filter chips.
+    # 4. Radius refinement (50m <= 150m <= 350m) & window + class filter chips.
     await ev("[...document.querySelectorAll('.spotter-chip')].find(b => b.textContent === '50m').click()")
     await wait("!document.querySelector('.spotter-status')?.textContent.includes('正在扫描')")
     hits_50 = await ev("railSpotter.hits.length")
-    await ev("[...document.querySelectorAll('.spotter-chip')].find(b => b.textContent === '350m').click()")
+    await ev("[...document.querySelectorAll('.spotter-chip')].find(b => b.textContent === '150m').click()")
     await wait("!document.querySelector('.spotter-status')?.textContent.includes('正在扫描')")
-    hits_350 = await ev("railSpotter.hits.length")
-    assert hits_50 <= scan_150['hits'] <= hits_350 and hits_350 >= 10, (hits_50, scan_150['hits'], hits_350)
+    hits_150 = await ev("railSpotter.hits.length")
+    assert hits_50 <= hits_150 <= scan_350['hits'] and hits_150 >= 20, (hits_50, hits_150, scan_350['hits'])
 
-    # Full-day 24h scan at Chunshen Junction should discover high traffic volume & update URL with ',all'.
-    await ev("[...document.querySelectorAll('.spotter-chip')].find(b => b.textContent === '全天 24h').click()")
+    # Switching to '当前 ±1h' updates URL with ',around' and narrows the window cleanly.
+    await ev("[...document.querySelectorAll('.spotter-chip')].find(b => b.textContent === '当前 ±1h').click()")
     await wait("!document.querySelector('.spotter-status')?.textContent.includes('正在扫描')")
-    full_day = await ev("""({
+    around_win = await ev("""({
       total: railSpotter.hits.length,
       spotParam: new URLSearchParams(location.search).get('spot'),
     })""")
-    assert full_day['total'] >= 40 and full_day['spotParam'].endswith(',350,all'), full_day
+    assert 5 <= around_win['total'] <= hits_150 and around_win['spotParam'].endswith(',150,around'), around_win
 
     # Class filter: 动车组 + 普速 must partition 全部.
     await ev("[...document.querySelectorAll('.spotter-chip')].find(b => b.textContent === '动车组').click()")
@@ -102,7 +102,7 @@ async def check_desktop(ev, wait):
     await ev("[...document.querySelectorAll('.spotter-chip')].find(b => b.textContent === '普速').click()")
     conv_rows = await ev("document.querySelectorAll('#spotter-body .spotter-row').length")
     await ev("[...document.querySelectorAll('.spotter-chip')].find(b => b.textContent === '全部').click()")
-    assert fast_rows + conv_rows == full_day['total'] and fast_rows > 0, (fast_rows, conv_rows, full_day['total'])
+    assert fast_rows + conv_rows == around_win['total'] and fast_rows > 0, (fast_rows, conv_rows, around_win['total'])
 
     # 5. Click first passing row -> jumps to passTimeMs - 8s and plays at 1x.
     first_pass_ms = await ev("railSpotter.hits[0].passTimeMs")

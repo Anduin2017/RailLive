@@ -42,13 +42,14 @@ const regionLive = (() => {
           const key=call.key;
           let row=badge.rows.get(key);
           if (!row) {
+            const num = call.number || call.run.number;
             const button=action(badge.root,null,()=>showTrip(call.run.id,call.run.day,'region'),'dwell-badge');
-            button.style.setProperty('--badge-ink',trainClasses[call.run.number[0]]?.[1] || ordinaryTrainColor);
+            button.style.setProperty('--badge-ink',trainClasses[num[0]]?.[1] || ordinaryTrainColor);
             button.classList.toggle('terminal',call.terminal);
             button.title=call.terminal ? call.name+' \u00b7 '+liveTimeline.iso(call.arrival).slice(11,16)+' \u7ec8\u5230 \u00b7 \u5df2\u5230\u7ad9\u65f6\u957f' :
               call.name+' \u00b7 '+(call.run.origin ? '\u672c\u7ad9\u59cb\u53d1 \u00b7 ' : liveTimeline.iso(call.arrival).slice(11,16)+' \u5230 \u00b7 ')+
                 liveTimeline.iso(call.until).slice(11,16)+' \u5f00';
-            el('b',call.run.number,button);
+            el('b',num,button);
             el('span','\u2013',button).setAttribute('aria-hidden','true');
             row={button,timer:el('time',null,button),call};
           }
@@ -224,9 +225,10 @@ const regionLive = (() => {
       const a=peerDistance(run.curve,t-1), b=peerDistance(run.curve,t+1);
       if (a!==null && b!==null && b>=a) speedKmh=(b-a)*1.8;
     }
+    const num=activeRunNumber(run,t);
     return {
       feature:{type:'Feature',geometry:{type:'Point',coordinates:coordinate},
-        properties:{id:run.id,number:run.number,prefix:run.number[0],day:run.day,parked,parkedConsist,bearing,opacity,speedKmh,
+        properties:{id:run.id,number:num,prefix:num[0],day:run.day,parked,parkedConsist,bearing,opacity,speedKmh,
           label:runLabel(run,t,parkedConsist ? activeStop : null),
           fallback:!run.osmRouted,singleTrack:Boolean(run.osmRouted && !run.directedTrack),
           priority:Boolean(focus?.edges?.has(edgeKey(x,y,u,v)))}},
@@ -259,13 +261,14 @@ const regionLive = (() => {
       const rem=visibleUntil-t;
       if (rem<terminalFadeSeconds) opacity=Math.max(0,rem/terminalFadeSeconds);
     }
+    const num=activeRunNumber(call,t);
     const clock=call.origin ? parkedClockText(Math.ceil(visibleUntil-t)) : parkedClockText(t-visibleFrom);
     const prefixText=call.origin ? '\u5f85\u59cb\u53d1 \u00b7 ' : '\u5df2\u7ec8\u5230 \u00b7 ';
-    let label=call.number+'\n'+prefixText+clock;
+    let label=num+'\n'+prefixText+clock;
     if (trainLabels.destination && call.destination) label+='\n--> '+call.destination;
     return {
       feature:{type:'Feature',geometry:{type:'Point',coordinates:coordinate},
-        properties:{id:call.id,number:call.number,prefix:call.number[0],day:call.day,parked:true,parkedConsist:true,
+        properties:{id:call.id,number:num,prefix:num[0],day:call.day,parked:true,parkedConsist:true,
           bearing,opacity,speedKmh:0,label,fallback:!call.pose.osmRouted,
           singleTrack:Boolean(call.pose.osmRouted && !call.pose.directedTrack),priority:false}},
       at,
@@ -342,8 +345,8 @@ const regionLive = (() => {
       const coord=position || (gtfs && toMapCoordinates(gtfs)) || ((run.pieces?.length || run.path?.length) && locate(run,t)?.feature.geometry.coordinates);
       if (!coord) return false;
       if (!groups.has(station)) groups.set(station,[]);
-      const terminal=Boolean(run.terminal);
-      groups.get(station).push({name,coord,run,terminal,key:[runKey(run.id,run.day),terminal,arrival,until].join('/'),
+      const terminal=Boolean(run.terminal), number=activeRunNumber(run,t);
+      groups.get(station).push({name,coord,run,number,terminal,key:[runKey(run.id,run.day),terminal,arrival,until,number].join('/'),
         arrival:run.midnight+arrival*1000,until:run.midnight+until*1000});
       return true;
     }
@@ -377,11 +380,12 @@ const regionLive = (() => {
         if (fadeInAtByKey.get(key)===run.end) opacity=Math.min(opacity,stationFadeOpacity(sec,-Infinity,run.end));
         if (fadeOutAtByKey.get(key)===run.start) opacity=Math.min(opacity,stationFadeOpacity(sec,run.start,Infinity));
       }
+      const num=activeRunNumber(run,sec);
       const head={type:'Feature',geometry:{type:'Point',coordinates:coord},properties:{
-        id:run.id,day:run.day,number:run.number,prefix:run.number[0],parked:false,priority:false,bearing,opacity,
+        id:run.id,day:run.day,number:num,prefix:num[0],parked:false,priority:false,bearing,opacity,
         fallback:!run.osmRouted,singleTrack:Boolean(run.osmRouted && !run.directedTrack),
         speedKmh:Number.isFinite(pose.speed) ? pose.speed : null,
-        label:trainLabel(run.number,run.next,run.destination)}};
+        label:trainLabel(num,run.next,run.destination)}};
       features.push(head);
       paths.set(head,{at:pose.at,coord:curve});
     }

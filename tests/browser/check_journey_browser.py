@@ -91,7 +91,7 @@ async def check(ev, wait):
       });
     })()"""), 'Carriages must emerge one by one and retract identically on reverse seek.'
     await ev("seek(12*3600+23*60)")
-    assert await ev("q('.journey-speed b').textContent==='38'"), 'G1211 gentle start one minute out of Nanjing South'
+    assert await ev("q('.journey-speed b').textContent==='91'"), 'G1211 calibrated start one minute out of Nanjing South'
     await ev("seek(13*3600+10*60)")
     assert await ev("point().properties.caption.endsWith(' km/h\\n-> 上海虹桥 (23:00)\\n石家庄 --> 上海虹桥')")
     await ev("seek(13*3600+33*60)")

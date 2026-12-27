@@ -201,9 +201,18 @@ function classifyFast(number, dateStr, fastCheckFn) {
 }
 
 // Assemble single-day running diagram chains from station records & active services per day offset.
-function buildDiagramTrains({stations, stationRecords, activeServicesByOffset, dateStr, railType = '', fastCheckFn = null}) {
+function buildDiagramTrains({stations, stationRecords, activeServicesByOffset, dateStr, railType = '', fastCheckFn = null, excludedLegs = null}) {
   if (!stations?.length) {
     return {stations: [], totalKm: 0, trains: [], stats: {total: 0, down: 0, up: 0, fast: 0, conv: 0}, defaultFilter: 'all'};
+  }
+  let excludedSet = null;
+  if (excludedLegs && typeof excludedLegs === 'object') {
+    excludedSet = new Set();
+    for (const [tripId, seqs] of Object.entries(excludedLegs)) {
+      if (!Array.isArray(seqs)) continue;
+      for (const seq of seqs) excludedSet.add(`${tripId}|${seq}`);
+    }
+    if (!excludedSet.size) excludedSet = null;
   }
   const activeStations = stations.filter(s => {
     const rec = stationRecords.get(s.id);
@@ -273,7 +282,7 @@ function buildDiagramTrains({stations, stationRecords, activeServicesByOffset, d
     let current = null;
     for (let i = 0; i < run.calls.length - 1; i++) {
       const a = run.calls[i], b = run.calls[i + 1];
-      if (b.seq - a.seq !== 1 || b.stIdx === a.stIdx) {
+      if (b.seq - a.seq !== 1 || b.stIdx === a.stIdx || (excludedSet && excludedSet.has(`${run.id}|${a.seq}`))) {
         current = null;
         continue;
       }

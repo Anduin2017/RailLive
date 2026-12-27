@@ -54,13 +54,17 @@ async def check(ev,wait):
           return [cars.length,Math.hypot(...head.geometry.coordinates.map((x,i)=>x-refPos[i]))]})()""")
         assert delta[0]==5 and delta[1]<.000002,(args,delta)
         print(args[-1],'five cars / head deviation in degrees',delta,flush=True)
-    # G1211 crosses 120° E on this snapshot at 12:50:33. Check each carriage
-    # until the tail has crossed, including the interval straddling both cells.
-    await ev("seek(46225);void place(120,31.84,11)")
+    # G1211 crosses 120° E on the Nanjing South -> Suzhou North leg. Locate the exact
+    # crossing second and verify every carriage crosses smoothly across both cells.
+    await ev("seek(46200);void place(120,31.84,11)")
     await wait("spaceTime.stats.complete && head('G1211')")
     crossed=await ev("""(()=>{
+      const xOf=t=>{seek(t);const e=head('G1211');return e?fromMapCoordinates(...e.geometry.coordinates)[0]:null;};
+      let lo=45600, hi=46800;
+      while(lo<hi){const mid=(lo+hi)>>1;const x=xOf(mid);if(x===null||x<120)lo=mid+1;else hi=mid;}
+      const start=lo-10, end=lo+40;
       let prior, straddled=false, tailCrossed=false;
-      for(let t=46225;t<=46275;t++) {
+      for(let t=start;t<=end;t++) {
         seek(t);
         const engine=head('G1211');
         if(!engine)return false;
@@ -69,7 +73,7 @@ async def check(ev,wait):
         if(cars.length!==5 || new Set(cars.map(f=>f.properties.id+'/'+f.properties.day)).size!==1)return false;
         const xs=cars.map(f=>fromMapCoordinates(...f.geometry.coordinates)[0]);
         if(prior && xs.some((x,i)=>x<=prior[i] || x-prior[i]>.002))return false;
-        if(t===46225 && xs.some(x=>x>=120))return false;
+        if(t===start && xs.some(x=>x>=120))return false;
         straddled ||= xs[0]>=120 && xs[4]<120;
         tailCrossed ||= xs[4]>=120;
         prior=xs;
@@ -81,8 +85,8 @@ async def check(ev,wait):
     await ev("clock=liveTimeline.midnight('2026-11-18');seek(69720);void place(120.61,31.33,11)")
     await wait("Array.from(document.querySelectorAll('.dwell-marker')).some(m=>m.innerText.includes('Z164'))")
     await ev("void place(101.81,36.62,11)")
-    await wait("Array.from(document.querySelectorAll('.dwell-marker')).some(m=>m.innerText.includes('Z164'))")
-    print('Suzhou → Suzhou North → adjacent grid → Suzhou: zero cached refetches; Z164 present in Suzhou and Xining.',flush=True)
+    await wait("Array.from(document.querySelectorAll('.dwell-marker')).some(m=>m.innerText.includes('Z165'))")
+    print('Suzhou → Suzhou North → adjacent grid → Suzhou: zero cached refetches; Z164 at Suzhou switches to Z165 in Xining.',flush=True)
 
 
 if __name__=='__main__':

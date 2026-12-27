@@ -39,6 +39,7 @@ from .geometry import (
     unpack_json_raw,
     unpack_track_arrays,
 )
+from .diagram_lines import compute_diagram_exclusions
 from .graph import OsmRailGraph
 from .platform_dispatch import _build_rev_turn_adj, dispatch_hub_platforms
 from .seam_stitch import stitch_display_seams, stitch_shape_internal_seams
@@ -57,6 +58,9 @@ _SCHEMA_SQL = """
     );
     CREATE TABLE trip_metrics(
         trip TEXT PRIMARY KEY, distance_km REAL, peak_kmh REAL, peak_seq INTEGER
+    );
+    CREATE TABLE diagram_exclusions(
+        line_name TEXT PRIMARY KEY, json TEXT
     );
 """
 
@@ -778,6 +782,14 @@ def _assemble_and_write_routes(
         out.executemany('INSERT INTO trip_metrics VALUES(?,?,?,?)', metric_rows)
         metrics_seconds = round(time.monotonic() - t_metrics, 2)
 
+        diagram_excl, diagram_stats = compute_diagram_exclusions(
+            trains_db, relations_db, out, resolved_archive, trip_class_map,
+        )
+        out.executemany(
+            'INSERT INTO diagram_exclusions VALUES(?,?)',
+            ((lname, json.dumps(tmap, ensure_ascii=False, separators=(',', ':'))) for lname, tmap in diagram_excl.items()),
+        )
+
         total_chunks = assembler.chunk_ok + sum(assembler.chunk_fail_reasons.values())
         summary = {
             'enabled': True,
@@ -807,6 +819,7 @@ def _assemble_and_write_routes(
             **shape_bridge_metrics,
             **dispatch_metrics,
             **display_stitch_metrics,
+            'diagramLineAttribution': diagram_stats,
             'fallbackReasons': dict(assembler.chunk_fail_reasons.most_common()),
             'reversalSplits': reversal_splits,
             'totalKm': round(assembler.total_km, 1),
@@ -1029,6 +1042,19 @@ def load_osm_route_summary():
     with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
         row = db.execute('SELECT json FROM summary').fetchone()
         return json.loads(row[0]) if row else None
+
+
+@lru_cache(maxsize=512)
+def load_diagram_exclusions(line_name: str) -> Optional[Dict[str, List[int]]]:
+    """Return {trip_id: [from_seq, ...]} of OSM-verified off-line legs for a canonical line name."""
+    if not line_name or not _osm_routes_enabled():
+        return None
+    try:
+        with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
+            row = db.execute('SELECT json FROM diagram_exclusions WHERE line_name=?', (line_name,)).fetchone()
+            return json.loads(row[0]) if row else None
+    except sqlite3.Error:
+        return None
 
 
 def main():

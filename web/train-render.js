@@ -15,6 +15,16 @@ const trainClasses = {
 const selectedTrainScale = 1.5;
 const ordinaryTrainColor = '#536170';
 
+function activeRunNumber(run, sec) {
+  const changes = run?.numberChanges;
+  if (!changes?.length || !Number.isFinite(sec)) return run?.number || '';
+  let current = run.number;
+  for (let i = 0; i < changes.length; i++) {
+    if (sec >= changes[i][0]) current = changes[i][1];
+  }
+  return current;
+}
+
 function trainClassStyle(sprite=false, parked=false) {
   const value=color=>sprite ? trainBodyIcon(color, parked) : color;
   const expression=['match',['get','prefix']];

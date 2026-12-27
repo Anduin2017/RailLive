@@ -19,7 +19,7 @@ import time
 from departure_paths import geographic
 from line_live import departure_anchors, indexed_profile, label_stops
 from osm_route_tracks import OSM_ROUTES, flags_for_range, has_trip_route, load_display_route, load_shape_route
-from region_live import INDEX, DAY, WINDOW, board_windows, slice_window, station_locations, timetable, shape_path, unpack
+from region_live import INDEX, DAY, WINDOW, board_windows, slice_window, station_locations, timetable, trip_number_changes, shape_path, unpack
 from train_relations import inferred_route
 
 ROOT = Path(__file__).resolve().parent
@@ -350,7 +350,9 @@ def build(output,step,bounds):
                         row.append(pose)
                     compiler.row(cells,t,row,pose_refs)
         occupancy,homes=compiler.finish()
-        meta={trip:[num,service,stops[0][2],stops[-1][1],names[stops[-1][0]]] for trip,(num,service,_,stops) in runs.items()}
+        changes=trip_number_changes()
+        meta={trip:[num,service,stops[0][2],stops[-1][1],names[stops[-1][0]],*([changes[trip]] if trip in changes else ())]
+              for trip,(num,service,_,stops) in runs.items()}
         base=min(min(days) for days in calendar.values())
         active={service:[n-base for n in sorted(days)] for service,days in calendar.items()}
         write_gzip(folder/'catalog.gz',dict(runs=meta,base=date.fromordinal(base).isoformat(),services=active,cells=occupancy,homes=homes))

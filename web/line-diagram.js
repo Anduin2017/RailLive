@@ -195,10 +195,12 @@ if (typeof document !== 'undefined') {
         stationRecords: stationCache,
         activeServicesByOffset: offsetMap,
         dateStr,
-        railType: activeLine?.railType || ''
+        railType: activeLine?.railType || '',
+        excludedLegs: activeLine?.diagramExcludedLegs || null
       });
       if (resetDefaultFilter) {
         classFilter = currentData.defaultFilter;
+        dirFilter = currentData.stats.down > 0 ? 'down' : currentData.stats.up > 0 ? 'up' : 'both';
       }
       pinnedKey = null;
       hoveredKey = null;
@@ -681,7 +683,7 @@ if (typeof document !== 'undefined') {
       const dirGroup = el('div', null, toolbar, 'diagram-group');
       dirGroup.setAttribute('role', 'group');
       dirGroup.setAttribute('aria-label', '方向筛选');
-      for (const [id, label] of [['both', '双向'], ['down', '下行'], ['up', '上行']]) {
+      for (const [id, label] of [['down', '下行'], ['up', '上行'], ['both', '双向']]) {
         const b = action(dirGroup, label, () => {
           dirFilter = id;
           syncControls();
@@ -880,7 +882,7 @@ if (typeof document !== 'undefined') {
       loadAbort = false;
       activeLine = line;
       activeStations = stations;
-      dirFilter = 'both';
+      dirFilter = 'down';
       searchTerm = '';
       viewStart = 0;
       viewEnd = 86400;

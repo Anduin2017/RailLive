@@ -384,10 +384,8 @@ table .train-number-change{margin-left:6px;vertical-align:middle}
 .showcase-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
 .showcase-title{font-size:11px;font-weight:650;color:#4a6357;letter-spacing:.02em}
 .showcase-spot-btn{padding:2px 8px;font-size:11px;font-weight:650;border-radius:999px;background:#e8f3ee;color:#1b5a49;border-color:#bdd5c8}
-.showcase-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
-.showcase-chip{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:5px 8px;border-radius:7px;background:#f5f9f6;border:1px solid #d7e3da;text-align:left}
-.showcase-chip strong{font-size:12px;color:#1a473a;line-height:1.25}
-.showcase-chip small{font-size:10px;color:#546a5f;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.showcase-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.showcase-chip{display:flex;align-items:center;justify-content:center;padding:5px 6px;border-radius:7px;background:#f5f9f6;border:1px solid #d7e3da;color:#1a473a;font-size:12px;font-weight:600;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .showcase-chip:hover{background:#e4f0e8;border-color:#a9c6b7}
 
 .spotter-body{display:flex;flex-direction:column;gap:8px;font-variant-numeric:tabular-nums}

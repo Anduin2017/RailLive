@@ -245,8 +245,9 @@ function approachProfile(number, scale = 0, terminal = false, firstDay = '') {
 
 function motionLeg(start, end, duration, sections, fast, approach = null) {
   if (!(duration > 0 && end > start)) return null;
-  const acceleration=fast ? 0.175 : 0.11;
-  const b=fast ? 0.5 : 0.38;
+  // Calibrated effective traction and normal service braking (CR400/CRH EMUs vs loco-hauled).
+  const acceleration=fast ? 0.42 : 0.22;
+  const b=fast ? 0.62 : 0.45;
   const parts = sections.filter(s => s.start < end && s.end > start);
   // Station and line projections can differ by a few floating-point units.
   // Keep the exact stop anchors and merge sub-millimetre interior boundaries.

@@ -12,7 +12,7 @@ from index_rail_map import tile_coordinate
 from osm_route_tracks import FLAG_DIRECTED, FLAG_OSM_ROUTED, flags_for_range, load_display_route, load_trip_route
 from station_statistics import map_point
 from line_live import WINDOW, carriage_path, departure_anchors, indexed_profile, label_stops
-from train_relations import DAY, TRACKS, TIMETABLE, shape_path, timetable
+from train_relations import DAY, TRACKS, TIMETABLE, seconds as timetable_seconds, shape_path, timetable
 
 INDEX = TRACKS.with_name('region.sqlite')
 ORIGIN_BOARD_SECONDS = 120
@@ -136,10 +136,65 @@ def dwell_index():
     return buckets
 
 
+@lru_cache(maxsize=1)
+def trip_number_changes(timetable_db=TIMETABLE):
+    """Return {trip: [[switch_sec, new_number], ...]} matching activeTrainNumber() semantics."""
+    changes = {}
+    with closing(sqlite3.connect(timetable_db)) as db:
+        has_table = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trip_numbers'"
+        ).fetchone()
+        if not has_table:
+            return changes
+        multi = {
+            trip
+            for (trip,) in db.execute(
+                'SELECT trip FROM trip_numbers GROUP BY trip HAVING COUNT(DISTINCT number) > 1'
+            )
+        }
+        if not multi:
+            return changes
+        primaries = {trip: num for trip, num in db.execute('SELECT id, number FROM trips') if trip in multi}
+        segments = defaultdict(list)
+        for trip, seq, num in db.execute('SELECT trip, seq, number FROM trip_numbers ORDER BY trip, seq'):
+            if trip in multi:
+                segments[trip].append((seq, num))
+        stops_by_trip = defaultdict(list)
+        for trip, seq, arr, dep in db.execute('SELECT trip, seq, arrival, departure FROM times ORDER BY trip, seq'):
+            if trip in multi:
+                stops_by_trip[trip].append((seq, arr, dep))
+    for trip, stops in stops_by_trip.items():
+        segs = segments.get(trip)
+        if not segs:
+            continue
+        primary = primaries.get(trip, segs[0][1])
+        seg_idx = 0
+        active = primary
+        current = primary
+        events = []
+        last_idx = len(stops) - 1
+        for i, (seq, arr, dep) in enumerate(stops):
+            while seg_idx < len(segs) and segs[seg_idx][0] <= seq:
+                active = segs[seg_idx][1]
+                seg_idx += 1
+            arr_s = timetable_seconds(arr) if arr else None
+            dep_s = timetable_seconds(dep) if dep else None
+            if i < last_idx and arr_s is not None and dep_s is not None and arr_s > dep_s:
+                arr_s = None
+            at = dep_s if i == 0 else (arr_s if arr_s is not None else dep_s)
+            if at is not None and active != current:
+                events.append([at, active])
+                current = active
+        if events:
+            changes[trip] = events
+    return changes
+
+
 @lru_cache(maxsize=12)
 def query_window(day, start, west, south, east, north):
     locations=station_locations()
     runs, calendar, names = timetable()
+    changes = trip_number_changes()
     result = []
     with closing(sqlite3.connect(INDEX.as_uri()+'?mode=ro',uri=True)) as db:
         rows = db.execute("""SELECT trip, offset FROM windows WHERE bucket=?
@@ -170,6 +225,7 @@ def query_window(day, start, west, south, east, north):
                 departures=anchors_in_window,
                 path=carriage_path(distances, coords, a, b, 90_000),
                 stops=[[names[s],arr,dep,s,*locations[s]] for s,arr,dep in stops[1:-1] if arr<t+WINDOW and dep>t and dep>arr])
+            if trip in changes: item['numberChanges'] = changes[trip]
             if flags & FLAG_DIRECTED: item['directedTrack'] = True
             if flags & FLAG_OSM_ROUTED: item['osmRouted'] = True
             result.append(item)
@@ -198,6 +254,7 @@ def query_window(day, start, west, south, east, north):
                 flags = flags_for_range(spans, lo, hi) if spans else 0
                 d_item = dict(id=trip,number=number,day=date.fromordinal(day-offset).isoformat(),
                     start=dep,end=arr,kind=kind,length=length,path=path[max(0,bisect_left(distances,distances[first]-90000)-1):last],next=names[stops[seq+1][0]],destination=names[stops[-1][0]])
+                if trip in changes: d_item['numberChanges'] = changes[trip]
                 if flags & FLAG_DIRECTED: d_item['directedTrack'] = True
                 if flags & FLAG_OSM_ROUTED: d_item['osmRouted'] = True
                 display.append(d_item)
@@ -215,9 +272,12 @@ def query_window(day, start, west, south, east, north):
             continue
         service_date = date.fromordinal(day-offset).isoformat()
         if kind != 'stop' or (trip,service_date) not in modeled:
-            calls.append(dict(id=trip,number=number,day=service_date,
-                              origin=kind=='origin', terminal=kind=='terminal',
-                              stop=[names[code],visible_from,visible_until,code,*locations[code]]))
+            call_item = dict(id=trip,number=number,day=service_date,
+                             origin=kind=='origin', terminal=kind=='terminal',
+                             stop=[names[code],visible_from,visible_until,code,*locations[code]])
+            if trip in changes:
+                call_item['numberChanges'] = changes[trip]
+            calls.append(call_item)
     response = dict(runs=result,covered=bool(result or calls) or any(day in dates for dates in calendar.values()))
     if display: response['display']=display
     if calls:

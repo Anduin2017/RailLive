@@ -3,19 +3,19 @@
 // Pure-frontend Railfan Spotter engine (2 m OSM space-time tile scanning) + curated 2 m showcase landmarks.
 const SPOTTER_RADII = [50, 150, 350, 800];
 const SPOTTER_WINDOWS = [
+  {id: 'all', label: '全天 24h', startSec: 0, endSec: 86400},
   {id: 'around', label: '当前 ±1h'},
   {id: 'morning', label: '上午', startSec: 6 * 3600, endSec: 12 * 3600},
   {id: 'afternoon', label: '下午', startSec: 12 * 3600, endSec: 18 * 3600},
-  {id: 'evening', label: '晚间', startSec: 18 * 3600, endSec: 24 * 3600},
-  {id: 'all', label: '全天 24h', startSec: 0, endSec: 86400}
+  {id: 'evening', label: '晚间', startSec: 18 * 3600, endSec: 24 * 3600}
 ];
 const SHOWCASE_LANDMARKS = [
-  {id: 'zhengzhoudong', name: '郑州东', note: '16台32线 · 四线贯通', lon: 113.773253, lat: 34.760194, zoom: 15.4, stationId: 'ZAF'},
-  {id: 'chunshen', name: '春申所', note: '17线并排立体立交', lon: 121.35877, lat: 31.08824, zoom: 15.6},
-  {id: 'nanjingnan', name: '南京南', note: '15台28线 · 零无站台正线', lon: 118.793052, lat: 31.970797, zoom: 15.4, stationId: 'NKH'},
-  {id: 'beijingfengtai', name: '北京丰台', note: '双层高普立体叠落', lon: 116.295342, lat: 39.849995, zoom: 15.4, stationId: 'FTP'},
-  {id: 'westkowloon', name: '香港西九龙', note: '15线地下尽头站', lon: 114.164927, lat: 22.303681, zoom: 15.6, stationId: 'XJA'},
-  {id: 'lhasa', name: '青藏线拉萨', note: '高原单轨铁路', lon: 91.068742, lat: 29.625862, zoom: 14.5, stationId: 'LSO'}
+  {id: 'zhengzhoudong', name: '郑州东', lon: 113.773253, lat: 34.760194, zoom: 15.4, stationId: 'ZAF'},
+  {id: 'chunshen', name: '春申所', lon: 121.35877, lat: 31.08824, zoom: 15.6},
+  {id: 'nanjingnan', name: '南京南', lon: 118.793052, lat: 31.970797, zoom: 15.4, stationId: 'NKH'},
+  {id: 'beijingfengtai', name: '北京丰台', lon: 116.295342, lat: 39.849995, zoom: 15.4, stationId: 'FTP'},
+  {id: 'westkowloon', name: '香港西九龙', lon: 114.164927, lat: 22.303681, zoom: 15.6, stationId: 'XJA'},
+  {id: 'lhasa', name: '拉萨', lon: 91.068742, lat: 29.625862, zoom: 14.5, stationId: 'LSO'}
 ];
 
 const COMPASS_LABELS = ['↑北', '↗东北', '→东', '↘东南', '↓南', '↙西南', '←西', '↖西北'];
@@ -46,16 +46,16 @@ function parseSpotParam(raw) {
   if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
   if (lon < 70 || lon > 140 || lat < 15 || lat > 56) return null;
   const rawR = tokens.length >= 3 && tokens[2] !== '' && Number.isFinite(Number(tokens[2]))
-    ? Number(tokens[2]) : 150;
+    ? Number(tokens[2]) : 350;
   const radiusM = Math.max(25, Math.min(2000, Math.round(rawR)));
   const rawWin = tokens.length >= 4 ? tokens[3].trim() : '';
-  const windowId = SPOTTER_WINDOWS.some(w => w.id === rawWin) ? rawWin : 'around';
+  const windowId = SPOTTER_WINDOWS.some(w => w.id === rawWin) ? rawWin : 'all';
   return {lon, lat, radiusM, windowId};
 }
 
-function formatSpotParam(lon, lat, radiusM = 150, windowId = 'around') {
+function formatSpotParam(lon, lat, radiusM = 350, windowId = 'all') {
   const base = `${lon.toFixed(5)},${lat.toFixed(5)},${Math.round(radiusM)}`;
-  return windowId && windowId !== 'around' ? `${base},${windowId}` : base;
+  return windowId && windowId !== 'all' ? `${base},${windowId}` : base;
 }
 
 // Find all distinct track passes of polyline pieces within radiusM of WGS-84 (lon, lat).
@@ -177,7 +177,7 @@ function extractHitsFromEntries(entries, {lon, lat, radiusM, startMs, endMs}) {
           const nextArrival = arrivals.find(([arrSec]) => arrSec > solved.passSec + 1);
           out.push({
             id: entry.id,
-            number: entry.number,
+            number: typeof activeRunNumber === 'function' ? activeRunNumber(entry, solved.passSec) : entry.number,
             destination: entry.destination || '',
             serviceDate: entry.serviceDate,
             passTimeMs,
@@ -207,7 +207,7 @@ function extractHitsFromEntries(entries, {lon, lat, radiusM, startMs, endMs}) {
         if (passTimeMs < startMs || passTimeMs > endMs) continue;
         out.push({
           id: entry.id,
-          number: entry.number,
+          number: typeof activeRunNumber === 'function' ? activeRunNumber(entry, solved.passSec) : entry.number,
           destination: entry.destination || '',
           serviceDate: entry.serviceDate,
           passTimeMs,
@@ -401,7 +401,7 @@ if (typeof document !== 'undefined') {
       setPicking(false);
       const pos = typeof gpsLocate !== 'undefined' ? gpsLocate.position : null;
       if (pos) {
-        void openSpot(pos.lon, pos.lat, activeSpot?.radiusM || 150, {trackName: '当前 GPS 位置', focusView: true});
+        void openSpot(pos.lon, pos.lat, activeSpot?.radiusM || 350, {trackName: '当前 GPS 位置', focusView: true});
         return;
       }
       if (typeof gpsLocate !== 'undefined') {
@@ -411,7 +411,7 @@ if (typeof document !== 'undefined') {
           const fix = gpsLocate.position;
           if (fix) {
             unsubscribe();
-            void openSpot(fix.lon, fix.lat, activeSpot?.radiusM || 150, {trackName: '当前 GPS 位置', focusView: true});
+            void openSpot(fix.lon, fix.lat, activeSpot?.radiusM || 350, {trackName: '当前 GPS 位置', focusView: true});
           } else if (gpsLocate.state === 'off') {
             unsubscribe();
           }
@@ -511,9 +511,9 @@ if (typeof document !== 'undefined') {
         status.textContent = `扫描失败：${scanState.error}`;
       } else if (scanState.running) {
         const pct = scanState.total ? Math.round((scanState.done / scanState.total) * 100) : 0;
-        status.textContent = `正在扫描 2 m 轨道时空切片… ${pct}%（已发现 ${filtered.length} 趟）`;
+        status.textContent = `正在扫描轨道时空切片… ${pct}%（已发现 ${filtered.length} 趟）`;
       } else if (!filtered.length) {
-        status.textContent = `当前半径 ${radiusM} m 与时段内未检出过车，可放大半径或切至「全天 24h」。`;
+        status.textContent = `当前半径 ${radiusM} m 与时段内未检出过车，可放大半径或切换时段。`;
       } else {
         const upcoming = filtered.filter(h => h.passTimeMs >= nowMs - 15000);
         el('span', `共 ${filtered.length} 趟过车（后续待过 ${upcoming.length} 趟）`, status);
@@ -647,7 +647,7 @@ if (typeof document !== 'undefined') {
       }
     }
 
-    async function openSpot(lon, lat, radiusM = 150, opts = {}) {
+    async function openSpot(lon, lat, radiusM = 350, opts = {}) {
       setPicking(false);
       clearStationHighlight();
       liveTimeline.detachTrip();
@@ -660,7 +660,7 @@ if (typeof document !== 'undefined') {
         lat,
         radiusM: Math.max(25, Math.min(2000, Math.round(radiusM))),
         trackName: opts.trackName || '',
-        windowId: opts.windowId || 'around',
+        windowId: opts.windowId || 'all',
         classFilter: 'all'
       };
       syncSpotShare();
@@ -727,7 +727,7 @@ if (typeof document !== 'undefined') {
           .find(f => f.properties?.rail || f.properties?.['name:zh']);
         if (hit) trackName = hit.properties.rail || hit.properties['name:zh'] || '';
       } catch {}
-      void openSpot(lon, lat, activeSpot?.radiusM || 150, {trackName, focusView: map.getZoom() < 13});
+      void openSpot(lon, lat, activeSpot?.radiusM || 350, {trackName, focusView: map.getZoom() < 13});
       return true;
     }
 
@@ -754,7 +754,7 @@ if (typeof document !== 'undefined') {
         });
       }
       setPanelWindow('closed');
-      syncShareState(null, `${landmark.name} · ${landmark.note}${pageBrandSuffix}`);
+      syncShareState(null, `${landmark.name}${pageBrandSuffix}`);
       try {
         const url = new URL(location.href);
         url.searchParams.set('view', `${landmark.lon.toFixed(5)},${landmark.lat.toFixed(5)},${landmark.zoom}`);
@@ -767,14 +767,12 @@ if (typeof document !== 'undefined') {
       if (!strip || strip.dataset.mounted === 'true') return;
       strip.dataset.mounted = 'true';
       const head = el('div', null, strip, 'showcase-head');
-      el('span', '2m 实景奇观直达', head, 'showcase-title');
+      el('span', '精选枢纽', head, 'showcase-title');
       action(head, '选点拍车', () => setPicking(true), 'showcase-spot-btn');
       const grid = el('div', null, strip, 'showcase-grid');
       for (const lm of SHOWCASE_LANDMARKS) {
-        const btn = action(grid, null, () => jumpToLandmark(lm), 'showcase-chip');
+        const btn = action(grid, lm.name, () => jumpToLandmark(lm), 'showcase-chip');
         btn.dataset.landmark = lm.id;
-        el('strong', lm.name, btn);
-        el('small', lm.note, btn);
       }
     }
 

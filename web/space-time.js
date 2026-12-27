@@ -323,7 +323,7 @@ const spaceTime = (() => {
         }
       }
       for(const row of record.tile.data) {
-        const [type,id,offset]=row, [number,service,start,end,destination]=catalog.runs[id];
+        const [type,id,offset]=row, [number,service,start,end,destination,numberChanges]=catalog.runs[id];
         const serviceDay=record.day-offset;
         const effectiveDay=projectDay(serviceDay);
         if(!catalog.services[service].has(effectiveDay))continue;
@@ -331,7 +331,8 @@ const spaceTime = (() => {
         if(seen.has(instance))continue;
         const midnight=catalog.base+serviceDay*dayMs;
         if(!dates.has(serviceDay))dates.set(serviceDay,liveTimeline.iso(midnight).slice(0,10));
-        const run={id,number,midnight,day:dates.get(serviceDay),start,end,destination};
+        const run={id,number,midnight,day:dates.get(serviceDay),start,end,destination,
+          ...(numberChanges ? {numberChanges} : {})};
         const sec=(time-midnight)/1000;
         let pieces=record.paths.get(row);
         const refs=type===0 ? row[4] : type===1 ? row[8] : row[6]?.[1];
@@ -474,6 +475,7 @@ const spaceTime = (() => {
               rowType: item.rowType,
               id: item.runId,
               number: item.meta[0],
+              numberChanges: item.meta[5] || null,
               destination: item.meta[4],
               serviceDate,
               midnight,
