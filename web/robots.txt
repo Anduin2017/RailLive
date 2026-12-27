@@ -1,3 +1,6 @@
+# RailLive — https://raillive.anduinlab.com/
+# LLM documentation: https://raillive.anduinlab.com/llms.txt
+
 User-agent: *
 Allow: /
 

@@ -13,7 +13,7 @@ const national = [[69, 18], [135, 56]];
 let panelVersion = 0;
 const defaultPageTitle = document.title;
 const pageBrandSuffix = ' · 中国铁路实况';
-const shareQueryKeys = ['train', 'trip', 'date', 'station', 'line', 'q'];
+const shareQueryKeys = ['train', 'trip', 'date', 'station', 'line', 'q', 'spot'];
 const routingDebug = new URLSearchParams(location.search).get('debug') === 'routing';
 const routingDebugPill = document.querySelector('#routing-debug-pill');
 let debugViewportStats = null;
@@ -47,10 +47,11 @@ window.updateRoutingDebugViewport = stats => {
 if (routingDebug) renderRoutingDebugBanner();
 
 function hasSelectionParam(params) {
-  return ['trip', 'train', 'station', 'line', 'q'].some(key => params.get(key)?.trim());
+  return ['trip', 'train', 'station', 'line', 'q', 'spot'].some(key => params.get(key)?.trim());
 }
 
 function syncShareState(selection = null, title = defaultPageTitle) {
+  if (!selection?.spot && typeof railSpotter !== 'undefined') railSpotter.clear();
   document.title = title || defaultPageTitle;
   try {
     const url = new URL(location.href);
@@ -822,6 +823,7 @@ function search(term, stationPosition) {
 
 form.onsubmit = event => { event.preventDefault(); search(query.value); };
 function clearMapSelection(resetShare = true) {
+  if (typeof railSpotter !== 'undefined') railSpotter.clear();
   if (resetShare) syncShareState(null);
   setPanelWindow('closed');
   if (!panel.hasChildNodes() && !selectedStation && !route.features.length) return;
@@ -981,6 +983,8 @@ async function openSelectionFromParams(params, focusView) {
     search(lineParam);
     return;
   }
+  const spotParam = params.get('spot')?.trim();
+  if (spotParam && typeof railSpotter !== 'undefined' && railSpotter.openFromParam(spotParam, serviceDate, focusView)) return;
   const queryParam = params.get('q')?.trim();
   if (queryParam) {
     if (focusView) fit(national);
@@ -1045,6 +1049,7 @@ async function start() {
   new ResizeObserver(() => map.resize()).observe(map.getContainer());
   map.addControl(new mapboxgl.NavigationControl({showCompass: false}), 'top-right');
   map.addControl(gpsLocate.control, 'top-right');
+  if (typeof railSpotter !== 'undefined') map.addControl(railSpotter.control, 'top-right');
   const syncTopRightClear = () => {
     let bottom = 68;
     for (const node of document.querySelectorAll('.basemap-control, .mapboxgl-ctrl-top-right')) {
@@ -1104,6 +1109,7 @@ async function start() {
     },paint:{'text-color':'#642f9d','text-halo-color':'#fff','text-halo-width':2}});
     setupBasemaps(layers,scenerySource);
     gpsLocate.install();
+    if (typeof railSpotter !== 'undefined') railSpotter.install();
     if (typeof themeControl !== 'undefined') themeControl.applyToMap(map);
     refreshRoute();
     const params = new URLSearchParams(location.search);
@@ -1132,6 +1138,7 @@ async function start() {
   map.on('dragstart', () => { dragged = true; });
   map.on('click', event => {
     if (dragged || (event.originalEvent?.button ?? 0) !== 0) return;
+    if (typeof railSpotter !== 'undefined' && railSpotter.handleMapClick(event)) return;
     const hitLayers = ['selected-station-ring', 'selected-station-name', ...[...stationSymbols.nameLayers].reverse(), 'trip-stop-name', 'trip-stop-number', 'trip-stop', ...[...stationSymbols.baseLayers].reverse()].filter(id => map.getLayer(id));
     if (!hitLayers.length) { clearMapSelection(); return; }
     const feature = map.queryRenderedFeatures(event.point, {layers: hitLayers})[0];

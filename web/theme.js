@@ -109,7 +109,10 @@ const themeControl = (() => {
     'region-dot': {'circle-stroke-color': '#0d131a'},
     'selected-train-caption': {'text-color': '#f5ecff', 'text-halo-color': 'rgba(10, 15, 22, 0.96)', 'text-halo-width': 2.2},
     'gps-accuracy-fill': {'fill-color': '#4da3ff', 'fill-opacity': 0.18},
-    'gps-accuracy-line': {'line-color': '#64b0ff', 'line-opacity': 0.6}
+    'gps-accuracy-line': {'line-color': '#64b0ff', 'line-opacity': 0.6},
+    'spotter-radius-fill': {'fill-color': '#38bdf8', 'fill-opacity': 0.16},
+    'spotter-radius-ring': {'line-color': '#38bdf8'},
+    'spotter-pin': {'circle-color': '#fbbf24', 'circle-stroke-color': '#0d131a'}
   };
 
   const mediaQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
