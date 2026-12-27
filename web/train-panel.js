@@ -205,7 +205,7 @@ function trainMotionView(trip, host, runPicker) {
     });
     remaining.textContent=finished ? '行程结束' : '剩余 '+calls.filter((s,i)=>i>0 && s.arrive!==null && s.arrive>sec).length+' 站';
   }
-  let edges, focusedKey;
+  let edges, focusedKey, focusedDay, focusedParkedSig;
   function removeMarker() {
     if (markerSource && map.getSource('selected-train')===markerSource) {
       // Detach cached symbol tiles before the regional renderer resumes.
@@ -224,6 +224,8 @@ function trainMotionView(trip, host, runPicker) {
     lastSecond=null;
     removeMarker();
     focusedKey=null;
+    focusedDay=null;
+    focusedParkedSig=null;
     regionLive.setFocus(null);
     hero.hidden=details.hidden=true;
     gpsNote.textContent='';
@@ -257,8 +259,10 @@ function trainMotionView(trip, host, runPicker) {
       const key=sample ? regionLive.runKey(trip.id,day) : null;
       if (focusedKey!==key) {
         if (sample) edges ??= regionLive.routeEdges(trip.geometry,trip.inferredLegs);
-        regionLive.setFocus(sample ? {selected:key,id:trip.id,day,edges} : null);
         focusedKey=key;
+        focusedDay=day;
+        focusedParkedSig=null;
+        regionLive.setFocus(sample ? {selected:key,id:trip.id,day,edges} : null);
       }
       updateJourney(t,sample);
       follow.hidden=navigation.hidden=!active || !sample || !map || !showTrains;
@@ -282,11 +286,19 @@ function trainMotionView(trip, host, runPicker) {
     const seconds=Math.floor((t-run.serviceMidnight)/1000);
     const speedKmh=Math.round(sample.speed);
     const activeNumber=activeTrainNumber(trip, calls, seconds);
+    const parked=!sample.leg && !sample.display;
+    const zoom=map.getZoom();
+    const showParkedConsist=parked && zoom>=parkedConsistMinZoom;
     let caption=lastCaption;
-    if (!caption || seconds!==captionSecond || speedKmh!==captionSpeed || activeNumber!==captionNumber) {
+    if (!caption || seconds!==captionSecond || speedKmh!==captionSpeed || activeNumber!==captionNumber || parked!==lastParked) {
+      const dwellStop=parked ? calls.find(c=>c.arrive!==null && c.depart!==null && c.arrive<=seconds && seconds<c.depart) : null;
       const next=calls.find((s,i)=>i>0 && s.arrive!==null && s.arrive>seconds);
-      caption=activeNumber+'\n'+speedKmh+' km/h';
-      if (next) caption+='\n-> '+next.name+' ('+duration(next.arrive-seconds)+')';
+      if (dwellStop) {
+        caption=activeNumber+'\n\u505c\u9760 '+dwellStop.name+' \u00b7 '+duration(dwellStop.depart-seconds)+' \u540e\u5f00';
+      } else {
+        caption=activeNumber+'\n'+speedKmh+' km/h';
+        if (next) caption+='\n-> '+next.name+' ('+duration(next.arrive-seconds)+')';
+      }
       if (routeLabel) caption+='\n'+routeLabel;
       captionSecond=seconds;
       captionSpeed=speedKmh;
@@ -296,14 +308,15 @@ function trainMotionView(trip, host, runPicker) {
     // on a different leg must still move both the train and its camera.
     const activeTrack=sample.display || sample.leg || sample.dwellTrack || model?.path;
     const moved=at!==lastAt || activeTrack!==lastTrack;
-    const parked=!sample.leg && !sample.display;
     const nextStop=calls.find((s,i)=>i>0 && s.arrive!==null && s.arrive>sec);
     const departedSec=sample.display ? sample.display.start : (prevStop?.depart ?? calls[0]?.depart);
     const arrivingSec=sample.display ? sample.display.end : (nextStop?.arrive ?? calls.at(-1)?.arrive);
-    const opacity=parked ? 1 : stationFadeOpacity(sec,departedSec,arrivingSec);
-    const zoomChanged=lastZoom!==map.getZoom();
+    const keepOpaqueDep=!sample.display && zoom>=parkedConsistMinZoom && Boolean(prevStop && prevStop!==calls[0]);
+    const keepOpaqueArr=!sample.display && zoom>=parkedConsistMinZoom && Boolean(nextStop && nextStop!==calls.at(-1));
+    const opacity=parked ? 1 : stationFadeOpacity(sec,keepOpaqueDep ? -Infinity : departedSec,keepOpaqueArr ? Infinity : arrivingSec);
+    const zoomChanged=lastZoom!==zoom;
     if (!moved && caption===lastCaption && parked===lastParked && !zoomChanged && opacity===1) return;
-    lastZoom=map.getZoom();
+    lastZoom=zoom;
     lastAt=at;
     lastTrack=activeTrack;
     lastCaption=caption;
@@ -313,13 +326,19 @@ function trainMotionView(trip, host, runPicker) {
     const bearing=trackBearingAt(coord,at,30);
     if (bearing!==null) heading=bearing;
     heading ??= map.getBearing();
-    const head={type:'Feature',id:1,properties:{caption,bearing:heading,parked,opacity,prefix:activeNumber[0],
+    const parkedSig=showParkedConsist ? position.map(v=>v.toFixed(6)).join(',')+':'+Math.round(heading) : '';
+    if (focusedKey && parkedSig!==focusedParkedSig) {
+      focusedParkedSig=parkedSig;
+      regionLive.setFocus({selected:focusedKey,id:trip.id,day:focusedDay,edges,
+        parkedPose:showParkedConsist ? {coord:position,bearing:heading} : null});
+    }
+    const head={type:'Feature',id:1,properties:{caption,bearing:heading,parked,parkedConsist:showParkedConsist,opacity,prefix:activeNumber[0],
       fallback:Boolean(!trackMeta?.osmRouted)},geometry:{type:'Point',coordinates:position}};
     if (sample.leg && sample.leg!==lastLeg) {
       lastLeg=sample.leg;
       departureAt=sample.leg.sample(0).at;
     }
-    const features=parked ? [head] : trainCarriages(head,at,coord,-Infinity,selectedTrainScale);
+    const features=(parked && !showParkedConsist) ? [head] : trainCarriages(head,at,coord,-Infinity,selectedTrainScale);
     source.setData({type:'FeatureCollection',features});
     // Let wheel, pinch and zoom-button animations finish before re-anchoring.
     if ((moved || firstPose || zoomChanged) && !map.isZooming()) placeCamera();

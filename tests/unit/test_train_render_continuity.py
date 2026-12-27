@@ -267,6 +267,36 @@ for (const gapM of [5, 27, 215]) {
   assert.ok(bearingDeltaDeg(cars[0].properties.bearing, cars[4].properties.bearing) > 5.0);
 }
 
+// 7. Phase 2: High-zoom parked consist anti-pile-up & arrival-piece binding on reversals.
+{
+  const {parkedTrackConflicts} = sandbox;
+  assert.equal(vm.runInContext('parkedConsistMinZoom', sandbox), 14.5);
+  const track3 = {coord: pt(0, 0), bearing: 90};
+  // Same track exact overlap -> blocked
+  assert.equal(parkedTrackConflicts([track3], pt(0, 0), 90), true);
+  // Same track slight 120 m longitudinal offset or 180 deg reverse -> blocked
+  assert.equal(parkedTrackConflicts([track3], pt(120, 1.5), 270), true);
+  // Adjacent parallel track 5.0 m away -> allowed side-by-side!
+  assert.equal(parkedTrackConflicts([track3], pt(0, 5.0), 90), false);
+  // Across island platform 14.0 m away -> allowed side-by-side!
+  assert.equal(parkedTrackConflicts([track3], pt(0, -14.0), 270), false);
+  // Dual-berth mega platform 280 m ahead along same track -> allowed end-to-end!
+  assert.equal(parkedTrackConflicts([track3], pt(280, 0), 90), false);
+
+  // trainCarriages forwards parkedConsist onto every trailing carriage
+  zoomLevel = 16.5;
+  const platPiece = straightPiece(0, 1000, 0, 0, 90);
+  const pCurve = boundedPieceCurve([platPiece], 500, 0, 500);
+  const pHead = {
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: pCurve(500)},
+    properties: {id: 'G7009', day: '2026-12-27', state: 'stop', parked: true, parkedConsist: true, prefix: 'G', bearing: 90, opacity: 1},
+  };
+  const pCars = trainCarriages(pHead, 500, pCurve, -Infinity, 1);
+  assert.ok(pCars.length >= 16);
+  assert.ok(pCars.every(c => c.properties.parked === true && c.properties.parkedConsist === true));
+}
+
 process.stdout.write('OK\n');
 """
         proc = subprocess.run(

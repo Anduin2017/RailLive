@@ -419,7 +419,7 @@ function makeTrainMotion(trip) {
     for (let i=0;i<stops.length;i++) {
       const stop=stops[i];
       if (stop.arrival!==null && seconds>=stop.arrival && seconds<stop.departure && stop.at!==null)
-        return {at:stop.at,speed:0,legStart:stop.at,legEnd:stops[i+1]?.at ?? stop.at,label:'停靠 · '+stop.name};
+        return {at:stop.at,speed:0,legStart:stops[i-1]?.at ?? stop.at,legEnd:stop.at,label:'停靠 · '+stop.name};
       const next=stops[i+1],leg=legs[i];
       if (leg && seconds>=stop.departure && seconds<next.arrival)
         return {...leg.sample(seconds-stop.departure),leg,legStart:stop.at,legEnd:next.at,label:stop.name+' → '+next.name};

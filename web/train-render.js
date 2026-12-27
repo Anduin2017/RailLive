@@ -15,16 +15,16 @@ const trainClasses = {
 const selectedTrainScale = 1.5;
 const ordinaryTrainColor = '#536170';
 
-function trainClassStyle(sprite=false) {
-  const value=color=>sprite ? trainBodyIcon(color) : color;
+function trainClassStyle(sprite=false, parked=false) {
+  const value=color=>sprite ? trainBodyIcon(color, parked) : color;
   const expression=['match',['get','prefix']];
   for (const [prefix,[,color]] of Object.entries(trainClasses)) expression.push(prefix,value(color));
   expression.push(value(ordinaryTrainColor));
   return expression;
 }
 
-function trainBodyIcon(color) {
-  const id='train-body-'+color.slice(1);
+function trainBodyIcon(color, parked=false) {
+  const id='train-body-'+color.slice(1)+(parked ? '-parked' : '');
   if (map.hasImage(id)) return id;
   const canvas=document.createElement('canvas');
   const ratio=3, width=14, length=11;
@@ -36,17 +36,30 @@ function trainBodyIcon(color) {
   ctx.roundRect(0.5,0.5,width-1,length-1,2);
   ctx.fillStyle=color;
   ctx.fill();
-  ctx.strokeStyle='white';
-  ctx.lineWidth=1;
+  ctx.strokeStyle=parked ? '#ffd166' : 'white';
+  ctx.lineWidth=parked ? 1.35 : 1;
   ctx.stroke();
-  // The sprite points north. Map rotation aligns the tips with the train's path.
-  ctx.beginPath();
-  ctx.moveTo(3,7.5);
-  ctx.lineTo(width/2,3.2);
-  ctx.lineTo(width-3,7.5);
-  ctx.lineWidth=1.4;
-  ctx.lineJoin='round';
-  ctx.stroke();
+  if (parked) {
+    // Boarding indicator bars distinguish platform-stopped consists from moving chevrons.
+    ctx.strokeStyle='rgba(255,244,204,0.9)';
+    ctx.lineWidth=1.15;
+    ctx.lineCap='round';
+    ctx.beginPath();
+    ctx.moveTo(4.2,3.5);
+    ctx.lineTo(9.8,3.5);
+    ctx.moveTo(4.2,7.5);
+    ctx.lineTo(9.8,7.5);
+    ctx.stroke();
+  } else {
+    // The sprite points north. Map rotation aligns the tips with the train's path.
+    ctx.beginPath();
+    ctx.moveTo(3,7.5);
+    ctx.lineTo(width/2,3.2);
+    ctx.lineTo(width-3,7.5);
+    ctx.lineWidth=1.4;
+    ctx.lineJoin='round';
+    ctx.stroke();
+  }
   map.addImage(id,ctx.getImageData(0,0,canvas.width,canvas.height),{pixelRatio:ratio});
   return id;
 }
@@ -261,6 +274,26 @@ function platformExit(pointAt,start,station,at) {
 const railLeftOffsetMeters=2.5;
 const stationFadeSeconds=12;
 const physicalTrainLengthMeters=210;
+const parkedConsistMinZoom=14.5;
+const parkedSameTrackLateralM=3.6;
+const parkedSameTrackLongitudinalM=230;
+
+// Prevent multiple parked consists from overlapping on the same platform track while
+// still allowing parallel adjacent tracks (>= 5 m apart) to show trains side by side.
+function parkedTrackConflicts(placed,coord,bearing) {
+  if (!placed?.length) return false;
+  const rad=(bearing || 0)*Math.PI/180;
+  const fx=Math.sin(rad), fy=Math.cos(rad);
+  const cosLat=Math.max(0.15,Math.cos(coord[1]*Math.PI/180));
+  for (const other of placed) {
+    const dx=(coord[0]-other.coord[0])*111320*cosLat;
+    const dy=(coord[1]-other.coord[1])*111320;
+    const along=Math.abs(dx*fx+dy*fy);
+    const cross=Math.abs(dx*(-fy)+dy*fx);
+    if (cross<parkedSameTrackLateralM && along<parkedSameTrackLongitudinalM) return true;
+  }
+  return false;
+}
 
 function usesSyntheticLeftOffset(meta) {
   if (!meta) return true;
@@ -329,14 +362,14 @@ function trainCarriages(head,at,pointAt,first=-Infinity,scale=1) {
   const cars=Math.max(5,Math.min(24,Math.round(desiredPx/stepPx)));
   const pitch=stepPx*metresPerPx;
   const tangentSpan=Math.max(12,pitch*0.45);
-  const {id,day,state,parked,prefix,opacity}=head.properties;
+  const {id,day,state,parked,parkedConsist,prefix,opacity}=head.properties;
   for (let car=1;car<cars;car++) {
     const s=at-car*pitch;
     if (s<first) break;
     const coord=pointAt(s);
     const bearing=trackBearingAt(pointAt,s,tangentSpan) ?? head.properties.bearing;
     parts.push({type:'Feature',geometry:{type:'Point',coordinates:coord},
-      properties:{car,id,day,state,parked,bearing,prefix,opacity:opacity ?? 1}});
+      properties:{car,id,day,state,parked,parkedConsist:Boolean(parkedConsist),bearing,prefix,opacity:opacity ?? 1}});
   }
   return parts;
 }
