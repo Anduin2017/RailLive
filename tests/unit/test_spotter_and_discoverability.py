@@ -177,22 +177,22 @@ assert.equal(deduped[1].estimated, false);
 assert.equal(deduped[1].nextStop, '南京南');
 assert.ok(Math.abs(deduped[1].distM - 12) < 0.5);
 
-// 5. URL parameter parsing & formatting (including optional window id + clamping).
-assert.deepEqual(spotter.parseSpotParam('121.35120,31.08300,150'), {
+// 5. URL parameter parsing & formatting (default 350m + all; optional window id + clamping).
+assert.deepEqual(spotter.parseSpotParam('121.35120,31.08300'), {
+  lon: 121.3512,
+  lat: 31.083,
+  radiusM: 350,
+  windowId: 'all',
+});
+assert.deepEqual(spotter.parseSpotParam('121.35120,31.08300,150,around'), {
   lon: 121.3512,
   lat: 31.083,
   radiusM: 150,
   windowId: 'around',
 });
-assert.deepEqual(spotter.parseSpotParam('121.35120,31.08300,50,all'), {
-  lon: 121.3512,
-  lat: 31.083,
-  radiusM: 50,
-  windowId: 'all',
-});
 assert.equal(spotter.parseSpotParam('10,20,150'), null, 'out-of-China coordinates must be rejected');
-assert.equal(spotter.formatSpotParam(121.3512, 31.083, 150, 'around'), '121.35120,31.08300,150');
-assert.equal(spotter.formatSpotParam(121.3512, 31.083, 50, 'all'), '121.35120,31.08300,50,all');
+assert.equal(spotter.formatSpotParam(121.3512, 31.083, 350, 'all'), '121.35120,31.08300,350');
+assert.equal(spotter.formatSpotParam(121.3512, 31.083, 50, 'morning'), '121.35120,31.08300,50,morning');
 
 // 6. Showcase landmarks sanity + polygon ring closure.
 assert.equal(spotter.SHOWCASE_LANDMARKS.length, 6);

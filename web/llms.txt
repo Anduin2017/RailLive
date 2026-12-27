@@ -5,7 +5,7 @@
 ## 核心特点
 
 - **2 米级离线实景站场与物理编组**：全国 97%+ 运行里程贴合 OpenStreetMap 真实双线左行轨道与道岔，高缩放级（`z >= 14.5`）按真实车长逐节贴轨过弯，并在停站、始发前与终到后自动分配真实站台股道静泊。
-- **实景拍车点（Spotter Mode）**：点击右侧相机图标或搜索面板「选点拍车」，可在 2 米级真实铁轨、卫星影像或高架咽喉上任意点选位置（或直接采用本地 GPS 坐标），支持 `50m / 150m / 350m / 800m` 探测半径（精准区分间距仅数十米的高铁与普速平行线），纯前端扫描当前时段或全天 24 小时过车时刻表，点击任意车次一键跳至通过前 8 秒实景过镜。
+- **实景拍车点（Spotter Mode）**：点击右侧相机图标或搜索面板「选点拍车」，可在真实铁轨、卫星影像或枢纽咽喉上任意点选位置（或直接采用本地 GPS 坐标），支持 `50m / 150m / 350m / 800m` 探测半径（默认 `350m`、`全天 24h`，可收窄至 `50m` 区分平行高铁与普速线），纯前端扫描过车时刻表，点击任意车次一键跳至通过前 8 秒实景过镜。
 - **单线斜线运行图（Time-Distance Diagram）**：打开任意铁路线路详情页，点击「查看运行图（时间–里程）」，纯前端按沿线车站与开行日历实时绘制单日上下行斜线、停站待避横线、10 分钟十分格时间轴缩放与当前时刻红线联动，支持方向/车种/车次筛选、高清 PNG 导出及一键跳转地图跟踪。
 - **多底图与深浅双主题**：内置离线高清铁路矢量图、EOX 卫星影像对照、OpenRailwayMap 精准图层、极简空白底图，以及浅色 / Midnight Dispatch 深色双主题。
 - **纯本地 GPS 乘车匹配**：浏览器定位仅在本地内存计算位置、方向与速度，自动匹配附近同向行驶列车，不上传任何个人位置信息。
@@ -18,19 +18,19 @@
 - **定位车次**：`https://raillive.anduinlab.com/?train=G1211`（可附 `&date=YYYY-MM-DD` 指定开行日期）
 - **定位车站**：`https://raillive.anduinlab.com/?station=南京南` 或电报码 `?station=NKH`
 - **定位线路 / 直达运行图**：`https://raillive.anduinlab.com/?line=京沪高速线`（兼容 `?line=京沪高铁` 等常用名；附 `&diagram=1` 可直接打开该线路时间–里程运行图）
-- **实景拍车点**：`https://raillive.anduinlab.com/?spot=121.35877,31.08824,150`（WGS-84 `经度,纬度,半径(米)`，可附 `&date=YYYY-MM-DD`）
+- **实景拍车点**：`https://raillive.anduinlab.com/?spot=121.35877,31.08824,350`（WGS-84 `经度,纬度,半径(米)`，可附 `&date=YYYY-MM-DD`）
 - **指定地图视口**：`https://raillive.anduinlab.com/?view=113.77325,34.76019,15.4`（WGS-84 `经度,纬度,缩放级别`）
 - **静默路由诊断巡检**：`https://raillive.anduinlab.com/?debug=routing`
 - **静态索引目录**：`https://raillive.anduinlab.com/directory/`（全国主要铁路线路与客运枢纽站静态索引页）
 
-## 典型 2 米级实景枢纽坐标示例
+## 典型枢纽坐标示例
 
-- **郑州东站**（16 台 32 线、4 对高速正线贯通）：`https://raillive.anduinlab.com/?view=113.77325,34.76019,15.4`
-- **上海春申线路所**（17 根铁轨并排立体疏解）：`https://raillive.anduinlab.com/?view=121.35877,31.08824,15.6`
-- **南京南站**（15 台 28 线、零无站台正线）：`https://raillive.anduinlab.com/?view=118.79305,31.97080,15.4`
-- **北京丰台站**（亚洲最大双层高普立体车场）：`https://raillive.anduinlab.com/?view=116.29534,39.85000,15.4`
-- **香港西九龙站**（15 线地下尽头站咽喉）：`https://raillive.anduinlab.com/?view=114.16493,22.30368,15.6`
-- **青藏线拉萨段**（高原单线铁路）：`https://raillive.anduinlab.com/?view=91.06874,29.62586,14.5`
+- **郑州东站**：`https://raillive.anduinlab.com/?view=113.77325,34.76019,15.4`
+- **上海春申所**：`https://raillive.anduinlab.com/?view=121.35877,31.08824,15.6`
+- **南京南站**：`https://raillive.anduinlab.com/?view=118.79305,31.97080,15.4`
+- **北京丰台站**：`https://raillive.anduinlab.com/?view=116.29534,39.85000,15.4`
+- **香港西九龙站**：`https://raillive.anduinlab.com/?view=114.16493,22.30368,15.6`
+- **拉萨站（青藏单线）**：`https://raillive.anduinlab.com/?view=91.06874,29.62586,14.5`
 
 ## 数据来源、开源与免责声明
 

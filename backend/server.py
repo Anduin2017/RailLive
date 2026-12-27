@@ -555,8 +555,12 @@ class Handler(SimpleHTTPRequestHandler):
             result = line_details(db, line, params.get("from")==["map"],params.get("from")==["gtfs"])
             if result:
                 from line_live import live_descriptor
+                from osm_route_tracks import load_diagram_exclusions
                 result["tracks"] = RAIL_TRACKS.get(result.get("mapName"), [])
                 result["live"] = live_descriptor(result["name"])
+                excluded = load_diagram_exclusions(result["name"])
+                if excluded:
+                    result["diagramExcludedLegs"] = excluded
             return result
         return None
 

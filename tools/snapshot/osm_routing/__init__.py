@@ -38,6 +38,7 @@ from .geometry import (
     unpack_json_raw,
     unpack_track_arrays,
 )
+from .diagram_lines import classify_diagram_exclusions, compute_diagram_exclusions
 from .graph import DirEdge, OsmRailGraph
 from .matcher import match_corridor
 from .station_splice import splice_station_departure
@@ -48,6 +49,7 @@ from .pipeline import (
     compute_cache_key,
     flags_for_range,
     has_trip_route,
+    load_diagram_exclusions,
     load_display_route,
     load_osm_route_summary,
     load_shape_route,
@@ -73,8 +75,10 @@ __all__ = [
     'build',
     'chord_bearing_from_start',
     'chord_bearing_to_end',
+    'classify_diagram_exclusions',
     'classify_train_tier',
     'compute_cache_key',
+    'compute_diagram_exclusions',
     'decode_microdeg',
     'detect_reversals',
     'dispatch_hub_platforms',
@@ -86,6 +90,7 @@ __all__ = [
     'has_trip_route',
     'inject_stops_into_polyline',
     'is_fast_train_number',
+    'load_diagram_exclusions',
     'load_display_route',
     'load_osm_route_summary',
     'load_shape_route',

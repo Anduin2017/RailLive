@@ -12,7 +12,7 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2] / 'build/app'))
 from departure_paths import geographic
-from region_live import INDEX, WINDOW, DAY, station_locations, timetable
+from region_live import INDEX, WINDOW, DAY, station_locations, timetable, trip_number_changes
 
 
 def load(p):
@@ -26,8 +26,12 @@ def verify(root):
     step=manifest['step']
     expected=defaultdict(set)
     runs, calendar, names=timetable()
+    changes=trip_number_changes()
     for id,(number,service,_,stops) in runs.items():
-        assert catalog['runs'][id]==[number,service,stops[0][2],stops[-1][1],names[stops[-1][0]]]
+        expected_meta=[number,service,stops[0][2],stops[-1][1],names[stops[-1][0]]]
+        if id in changes:
+            expected_meta.append(changes[id])
+        assert catalog['runs'][id]==expected_meta
     from datetime import date
     base=date.fromisoformat(catalog['base']).toordinal()
     assert {k:{v+base for v in a} for k,a in catalog['services'].items()}==calendar

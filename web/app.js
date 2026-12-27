@@ -97,14 +97,15 @@ function trainLabel(number, next, destination) {
 }
 
 function runLabel(run, seconds, activeStop=null) {
+  const num=activeRunNumber(run,seconds);
   if (activeStop) {
     const rem=Math.max(0,Math.ceil(activeStop[2]-seconds));
     const mm=String(Math.floor(rem/60)).padStart(2,'0'), ss=String(rem%60).padStart(2,'0');
-    let label=run.number+'\n\u505c\u9760 \u00b7 '+mm+':'+ss;
+    let label=num+'\n\u505c\u9760 \u00b7 '+mm+':'+ss;
     if (trainLabels.destination && run.destination) label+='\n--> '+run.destination;
     return label;
   }
-  return trainLabel(run.number,run.arrivals.find(([arrival])=>arrival>seconds)?.[1],run.destination);
+  return trainLabel(num,run.arrivals.find(([arrival])=>arrival>seconds)?.[1],run.destination);
 }
 
 function setupMapSettings() {

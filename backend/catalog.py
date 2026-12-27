@@ -216,7 +216,7 @@ def make_catalog(database_path, original, facts, mapped_names, rail_type, graph)
         if field not in FIELDS[kind]:
             field = DEFAULT_SORT[kind]
         default_desc = (kind == "stations" and field == "total") or (kind == "lines" and field == "stations")
-        descending = param("order", "desc" if default_desc else "asc") == "desc"
+        descending = False if relevance else param("order", "desc" if default_desc else "asc") == "desc"
         page = param("page", "1")
         page = max(1, int(page)) if re.fullmatch(r"[0-9]{1,8}", page) else 1
         term = param("q").strip()[:80].casefold()

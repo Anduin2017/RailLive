@@ -144,6 +144,110 @@ process.stdout.write('OK\n');
         self.assertIn('单线斜线运行图', llms_txt)
         self.assertNotIn('aiursoft.com', llms_txt.lower())
 
+    def test_osm_diagram_exclusions_rules_and_js_leg_filtering(self):
+        import collections
+        import sys
+        sys.path.insert(0, str(ROOT / 'tools/snapshot'))
+        from osm_routing.diagram_lines import classify_diagram_exclusions
+
+        line_meta = {
+            '京沪高速线': ('高速铁路', {'京沪高速线'}),
+            '石济客专线': ('高速铁路', {'石济客专线'}),
+            '京沪线': ('普速铁路', {'京沪线'}),
+            '贵广客运专线': ('高速铁路', {'贵广客专线'}),
+            '南广线': ('快速铁路', {'南广线'}),
+        }
+        station_to_lines = {
+            'DIP': {'京沪高速线', '石济客专线'},
+            'JGK': {'京沪高速线', '济郑高速线'},
+            'YSK': {'石济客专线'},  # Single-line station unique to 石济客专线
+            'NJH': {'京沪线', '沪宁城际线'},
+            'SZH': {'京沪线', '沪宁城际线'},
+            'FOQ': {'贵广客运专线', '南广线'},
+            'IZQ': {'贵广客运专线', '南广线'},
+            'GYD': {'贵广客运专线'},
+        }
+        type_by_name = {
+            '京沪高速线': collections.Counter({'HSR': 100}),
+            '石济客专线': collections.Counter({'HSR': 100}),
+            '京沪线': collections.Counter({'R': 100}),
+            '贵广客专线': collections.Counter({'HSR': 100}),
+            '南广线': collections.Counter({'RR': 100}),
+        }
+        obs = [
+            # Genuine 京沪高速线 anchor trips on DIP->JGK (ensures DIP->JGK is NOT treated as shared with 石济)
+            ('G1', 'hsr_strict', 2, 'DIP', 'JGK', ['京沪高速线'], (92.0, 20, 20, {'京沪高速线': 20})),
+            ('G1', 'hsr_strict', 3, 'JGK', 'NJH', ['京沪高速线'], (600.0, 20, 20, {'京沪高速线': 20})),
+            ('G2', 'hsr_strict', 2, 'DIP', 'JGK', ['京沪高速线'], (92.0, 20, 20, {'京沪高速线': 20})),
+            ('G2', 'hsr_strict', 3, 'JGK', 'NJH', ['京沪高速线'], (600.0, 20, 20, {'京沪高速线': 20})),
+            # 1. Parallel-corridor leak: D1603 runs 100% 石济客专线 on DIP->JGK -> MUST exclude from 京沪高速线
+            ('D1603', 'mixed_emu', 4, 'DIP', 'JGK', ['京沪高速线'], (93.2, 20, 16, {'石济客专线': 16})),
+            # 2. Single-line station immunity: G1194 stops at YSK (only on 石济客专线) -> NEVER exclude even if OSM hits 京沪高速
+            ('G1194', 'hsr_strict', 17, 'DIP', 'YSK', ['石济客专线'], (43.8, 16, 16, {'京沪高速线': 16})),
+            ('SJ_ANCHOR', 'hsr_strict', 1, 'DIP', 'YSK', ['石济客专线'], (43.8, 16, 16, {'石济客专线': 16})),
+            # 3. Half-leg cross-line preservation: 45% 京沪高速 + 55% rival -> MUST NOT exclude
+            ('G_HALF', 'hsr_strict', 3, 'DIP', 'JGK', ['京沪高速线'], (92.0, 20, 20, {'京沪高速线': 9, '石济客专线': 11})),
+            # 4. Shared-track corridor auto-whitelist: Guiguang-anchored trips ride 南广线 on FOQ->IZQ -> MUST protect!
+            ('GG1', 'hsr_strict', 1, 'GYD', 'FOQ', ['贵广客运专线'], (500.0, 20, 20, {'贵广客专线': 20})),
+            ('GG1', 'hsr_strict', 2, 'FOQ', 'IZQ', ['贵广客运专线', '南广线'], (32.0, 14, 14, {'南广线': 14})),
+            ('GG2', 'hsr_strict', 1, 'GYD', 'FOQ', ['贵广客运专线'], (500.0, 20, 20, {'贵广客专线': 20})),
+            ('GG2', 'hsr_strict', 2, 'FOQ', 'IZQ', ['贵广客运专线', '南广线'], (32.0, 14, 14, {'南广线': 14})),
+            # 5. 3% fallback leg degradation: unrouted G train on 京沪线 (with parallel HSR) excluded; unrouted conv kept!
+            ('CONV_ANCHOR', 'conv', 1, 'NJH', 'SZH', ['京沪线'], (210.0, 20, 20, {'京沪线': 20})),
+            ('G_FB', 'hsr_strict', 1, 'DIP', 'JGK', ['京沪线', '京沪高速线'], None),
+            ('K_FB', 'conv', 1, 'DIP', 'JGK', ['京沪线', '京沪高速线'], None),
+        ]
+        station_to_lines['DIP'].add('京沪线')
+        station_to_lines['JGK'].add('京沪线')
+        excl, stats = classify_diagram_exclusions(obs, line_meta, station_to_lines, type_by_name)
+        self.assertEqual(excl.get('京沪高速线', {}).get('D1603'), [4])
+        self.assertNotIn('G_HALF', excl.get('京沪高速线', {}))
+        self.assertNotIn('G1194', excl.get('石济客专线', {}))
+        self.assertNotIn('GG1', excl.get('贵广客运专线', {}))
+        self.assertEqual(excl.get('京沪线', {}).get('G_FB'), [1])
+        self.assertEqual(excl.get('京沪高速线', {}).get('K_FB'), [1])
+        self.assertNotIn('K_FB', excl.get('京沪线', {}))
+        self.assertGreaterEqual(stats['sharedPairsProtected'], 1)
+
+        # Verify JS buildDiagramTrains filters only the excluded leg while preserving valid legs of the same trip.
+        js_check = r"""
+const assert = require('node:assert/strict');
+const core = require(process.argv[1]);
+const stations = [
+  {idx: 0, id: 'DIP', name: '德州东', km: 314},
+  {idx: 1, id: 'JGK', name: '济南西', km: 406},
+  {idx: 2, id: 'TAH', name: '泰安', km: 465},
+];
+const stationRecords = new Map([
+  ['DIP', {trains: [
+    {id: 'D1603', number: 'D1603', service: 'S1', sequence: 4, origin: '石家庄', destination: '济南西', arrival: '15:42:00', departure: '15:44:00'},
+    {id: 'G_CROSS', number: 'G2816', service: 'S1', sequence: 4, origin: '石家庄', destination: '上海虹桥', arrival: '10:00:00', departure: '10:02:00'},
+  ]}],
+  ['JGK', {trains: [
+    {id: 'D1603', number: 'D1603', service: 'S1', sequence: 5, origin: '石家庄', destination: '济南西', arrival: '16:21:00', departure: '16:21:00'},
+    {id: 'G_CROSS', number: 'G2816', service: 'S1', sequence: 5, origin: '石家庄', destination: '上海虹桥', arrival: '10:39:00', departure: '10:42:00'},
+  ]}],
+  ['TAH', {trains: [
+    {id: 'G_CROSS', number: 'G2816', service: 'S1', sequence: 6, origin: '石家庄', destination: '上海虹桥', arrival: '11:00:00', departure: '11:02:00'},
+  ]}],
+]);
+const active = new Map([[0, new Set(['S1'])], [-1, new Set()], [-2, new Set()]]);
+const out = core.buildDiagramTrains({
+  stations, stationRecords, activeServicesByOffset: active, dateStr: '2026-12-27', railType: '高速铁路',
+  excludedLegs: {D1603: [4], G_CROSS: [4]},
+});
+assert.equal(out.trains.some(t => t.id === 'D1603'), false, 'D1603 off-line leg must be removed completely');
+const gc = out.trains.find(t => t.id === 'G_CROSS');
+assert.ok(gc, 'G_CROSS genuine on-line leg JGK->TAH must be preserved');
+assert.deepEqual(gc.stops.map(s => s.name), ['济南西', '泰安']);
+console.log('OK');
+"""
+        proc = subprocess.run(
+            ['node', '-e', js_check, str(ROOT / 'web/line-diagram-core.js')],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(proc.stdout.strip(), 'OK')
+
 
 if __name__ == '__main__':
     unittest.main()
