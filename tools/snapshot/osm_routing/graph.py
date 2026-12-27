@@ -82,12 +82,12 @@ class OsmRailGraph:
         raw_ways: List[Tuple[dict, List[Tuple[int, int]]]] = []
         plat_grid: Dict[
             Tuple[int, int],
-            List[Tuple[float, float, float, float, List[Tuple[float, float]]]],
+            List[Tuple[int, float, float, float, float, List[Tuple[float, float]]]],
         ] = collections.defaultdict(list)
 
         with lzma.open(archive_path, 'rt', encoding='utf-8') as f:
             for line in f:
-                layer, _is_poly, _minzoom, props, d = json.loads(line)
+                layer, is_poly, _minzoom, props, d = json.loads(line)
                 if layer not in ('rail', 'platform'):
                     continue
                 if bbox is not None:
@@ -101,9 +101,9 @@ class OsmRailGraph:
                     fpts = [(x / 1e6, y / 1e6) for x, y in ipts]
                     xs = [p[0] for p in fpts]
                     ys = [p[1] for p in fpts]
-                    pb = (min(xs), min(ys), max(xs), max(ys), fpts)
-                    gx0, gy0 = math.floor(pb[0] / self.GRID_DEG), math.floor(pb[1] / self.GRID_DEG)
-                    gx1, gy1 = math.floor(pb[2] / self.GRID_DEG), math.floor(pb[3] / self.GRID_DEG)
+                    pb = (int(bool(is_poly)), min(xs), min(ys), max(xs), max(ys), fpts)
+                    gx0, gy0 = math.floor(pb[1] / self.GRID_DEG), math.floor(pb[2] / self.GRID_DEG)
+                    gx1, gy1 = math.floor(pb[3] / self.GRID_DEG), math.floor(pb[4] / self.GRID_DEG)
                     for gx in range(gx0, gx1 + 1):
                         for gy in range(gy0, gy1 + 1):
                             plat_grid[(gx, gy)].append(pb)
@@ -122,25 +122,47 @@ class OsmRailGraph:
         return nid
 
     def _near_platform(self, coords: List[Tuple[float, float]], plat_grid) -> bool:
-        samples = [coords[0], coords[-1]]
+        xs = [c[0] for c in coords]
+        ys = [c[1] for c in coords]
+        gx0 = math.floor(min(xs) / self.GRID_DEG) - 1
+        gy0 = math.floor(min(ys) / self.GRID_DEG) - 1
+        gx1 = math.floor(max(xs) / self.GRID_DEG) + 1
+        gy1 = math.floor(max(ys) / self.GRID_DEG) + 1
+        if not any((gx, gy) in plat_grid for gx in range(gx0, gx1 + 1) for gy in range(gy0, gy1 + 1)):
+            return False
+
+        samples = [coords[0]]
         acc = 0.0
         for a, b in zip(coords, coords[1:]):
-            acc += dist_m(a[0], a[1], b[0], b[1])
-            if acc >= 60.0:
-                samples.append(b)
+            seg_l = dist_m(a[0], a[1], b[0], b[1])
+            if seg_l > 60.0:
+                n = int(seg_l // 60.0) + 1
+                for k in range(1, n + 1):
+                    t = k / n
+                    samples.append((a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
                 acc = 0.0
-        if len(samples) == 2:
-            samples.append(((coords[0][0] + coords[-1][0]) * 0.5, (coords[0][1] + coords[-1][1]) * 0.5))
+            else:
+                acc += seg_l
+                if acc >= 60.0:
+                    samples.append(b)
+                    acc = 0.0
+        if samples[-1] != coords[-1]:
+            samples.append(coords[-1])
+
         for sx, sy in samples:
             gx, gy = math.floor(sx / self.GRID_DEG), math.floor(sy / self.GRID_DEG)
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
-                    for minx, miny, maxx, maxy, poly in plat_grid.get((gx + dx, gy + dy), ()):
+                    for is_poly, minx, miny, maxx, maxy, poly in plat_grid.get((gx + dx, gy + dy), ()):
                         if not (minx - 0.0003 <= sx <= maxx + 0.0003 and miny - 0.0003 <= sy <= maxy + 0.0003):
                             continue
+                        # Platform polygon borders sit 1.8-3.9 m from adjacent platform tracks,
+                        # whereas platformless center mainlines sit 7.5-10.2 m away.
+                        # Centerline-mapped island platforms (is_poly=0) require ~8.5 m clearance.
+                        max_d = 4.8 if is_poly else 8.5
                         for a, b in zip(poly, poly[1:]):
                             d, _ = point_seg_dist_m(sx, sy, a[0], a[1], b[0], b[1])
-                            if d <= 16.0:
+                            if d <= max_d:
                                 return True
         return False
 
@@ -210,9 +232,9 @@ class OsmRailGraph:
                         self.grid[(gx, gy)].append(rev_id)
 
     def _detect_double_tracks(self) -> None:
-        """Detect parallel double-track edges & China Railway left-hand side via spatial grid."""
+        """Detect parallel double-track mainlines & China Railway left-hand side via spatial grid."""
         for e in self.edges:
-            if e.eid % 2 != 0 or e.length_m < 12.0 or e.service not in ('main', 'siding'):
+            if e.eid % 2 != 0 or e.length_m < 12.0 or e.service != 'main':
                 continue
             mid_i = max(0, min(len(e.coords) - 2, (len(e.coords) - 1) // 2))
             p0, p1 = e.coords[mid_i], e.coords[mid_i + 1]
@@ -231,7 +253,7 @@ class OsmRailGraph:
                             continue
                         checked.add(other_id)
                         o = self.edges[other_id]
-                        if o.service not in ('main', 'siding') or o.length_m < 10.0:
+                        if o.service != 'main' or o.length_m < 10.0:
                             continue
                         best_d = 999.0
                         best_pt = None

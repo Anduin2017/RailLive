@@ -87,10 +87,15 @@ def verify(root):
                 if row[0]==2:
                     calls=runs[row[1]][3]
                     terminal=row[3]==len(calls)-1
-                    assert (row[5:]==['terminal'])==terminal
+                    assert (len(row)>5 and row[5]=='terminal')==terminal
                     if terminal:
                         code,arrival,_=calls[-1]
                         assert row[4][1:4]==[arrival,arrival+240,code]
+                    if len(row)>6:
+                        assert row[3]==0 or terminal
+                        at_val,pose_refs,pose_flags=row[6]
+                        assert isinstance(at_val,(int,float)) and isinstance(pose_flags,int)
+                        assert pose_refs and all(str(i) in blocks for i,_ in pose_refs)
                     continue
                 refs=row[4 if row[0]==0 else 8]
                 assert refs and all(str(i) in blocks for i,_ in refs)

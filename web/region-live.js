@@ -96,9 +96,9 @@ const regionLive = (() => {
     status.textContent=message;
   }
   const trainFilters={
-    'region-heading':['==','parked',false],
+    'region-heading':['any',['==','parked',false],['==','parkedConsist',true]],
     'region-label':['has','label'],
-    'region-dot':['any',['has','count'],['==','parked',true]],
+    'region-dot':['any',['has','count'],['all',['==','parked',true],['!=','parkedConsist',true]]],
     ...(routingDebug ? {'region-debug-fallback':['all',['==','fallback',true],['==','parked',false],['!has','count'],['!has','car']]} : {})
   };
   function visibleFilter(layer) {
@@ -131,7 +131,8 @@ const regionLive = (() => {
         'circle-stroke-width':2.5,'circle-stroke-color':'#ff00cc'}},before);
     }
     map.addLayer({id:'region-heading',type:'symbol',source:id,filter:visibleFilter('region-heading'),layout:{
-      'icon-image':trainClassStyle(true),'icon-allow-overlap':true,'icon-ignore-placement':true,
+      'icon-image':['case',['==',['get','parked'],true],trainClassStyle(true,true),trainClassStyle(true,false)],
+      'icon-allow-overlap':true,'icon-ignore-placement':true,
       'icon-rotate':['get','bearing'],'icon-rotation-alignment':'map'},paint:{
       'icon-opacity':['coalesce',['get','opacity'],1]}},before);
     map.addLayer({id:'region-label',type:'symbol',source:id,minzoom:8,filter:visibleFilter('region-label'),layout:{
@@ -161,16 +162,34 @@ const regionLive = (() => {
     }
     return edges;
   }
-  function locate(run,t) {
+  function runEndpointGeo(run,atSec) {
+    const at=peerDistance(run.curve,atSec);
+    if (at===null) return null;
+    const pieces=run.pieces || (run.path?.length ? [run.path] : []);
+    if (!pieces.length) return null;
+    const piece=selectTrackPiece(pieces,at,at,at) || pieces[0];
+    return samplePieceGeo(piece,at).geo;
+  }
+  function displayEndGeo(run,atEnd) {
+    const pieces=run.pieces || (run.path?.length ? [run.path] : []);
+    if (!pieces.length) return null;
+    const piece=atEnd ? pieces[pieces.length-1] : pieces[0];
+    const pt=atEnd ? piece[piece.length-1] : piece[0];
+    return pt ? [pt[1],pt[2]] : null;
+  }
+  function locate(run,t,zoom=0,fadeInAt=null,fadeOutAt=null) {
     if (t<run.start || t>=run.end) return null;
     const at=peerDistance(run.curve,t);
     if (at===null) return null;
     const pieces=run.pieces || (run.path?.length ? [run.path] : []);
     if (!pieces.length) return null;
+    const activeStop=run.stops.find(([,a,b])=>a<=t && t<b) || null;
+    const parked=Boolean(activeStop);
+    const parkedConsist=parked && zoom>=parkedConsistMinZoom;
     const departure=run.departures.findLast(([sec])=>sec<=t);
     const nextArrival=run.arrivals?.find(([sec])=>sec>t);
     const legStart=departure ? departure[1] : -Infinity;
-    const legEnd=Number.isFinite(nextArrival?.[2]) ? nextArrival[2] : Infinity;
+    const legEnd=parked ? at : (Number.isFinite(nextArrival?.[2]) ? nextArrival[2] : Infinity);
     const project=boundedPieceCurve(pieces,at,legStart,legEnd);
     const baseCoord=departure ? platformExit(project,departure[1],departure[2] || (departure[3] && toMapCoordinates(departure[3])),at) : project;
     const coord=leftTrackCurve(baseCoord,run);
@@ -180,10 +199,26 @@ const regionLive = (() => {
     const [,x,y]=activePiece[i],[,u,v]=activePiece[Math.min(i+1,activePiece.length-1)];
     const fallbackBearing=Math.atan2((u-x)*Math.cos(coordinate[1]*Math.PI/180),v-y)*180/Math.PI;
     const bearing=trackBearingAt(coord,at,30) ?? fallbackBearing;
-    const parked=run.stops.some(([,a,b])=>a<=t && t<b);
     const departedAt=departure ? Math.max(run.start,departure[0]) : run.start;
     const arrivingAt=Number.isFinite(nextArrival?.[0]) ? Math.min(run.end,nextArrival[0]) : run.end;
-    const opacity=parked ? 1 : stationFadeOpacity(t,departedAt,arrivingAt);
+    let opacity=1;
+    if (!parked && zoom<parkedConsistMinZoom) {
+      opacity=stationFadeOpacity(t,departedAt,arrivingAt);
+    } else if (zoom>=parkedConsistMinZoom) {
+      if (parked) {
+        const discontIn=pieceSeamGapM(pieces,at)>seamlessPlatformGapM || (fadeInAt!==null && Math.abs(activeStop[1]-fadeInAt)<=1);
+        const discontOut=fadeOutAt!==null && Math.abs(activeStop[2]-fadeOutAt)<=1;
+        if (discontIn) opacity=Math.min(opacity,stationFadeOpacity(t,activeStop[1],Infinity));
+        if (discontOut) opacity=Math.min(opacity,stationFadeOpacity(t,-Infinity,activeStop[2]));
+      } else {
+        if (Number.isFinite(legEnd) && pieceSeamGapM(pieces,legEnd)>seamlessPlatformGapM) {
+          opacity=Math.min(opacity,stationFadeOpacity(t,-Infinity,arrivingAt));
+        }
+        if (fadeInAt!==null && Math.abs(departedAt-fadeInAt)<=1) {
+          opacity=Math.min(opacity,stationFadeOpacity(t,departedAt,Infinity));
+        }
+      }
+    }
     let speedKmh=null;
     if (!parked) {
       const a=peerDistance(run.curve,t-1), b=peerDistance(run.curve,t+1);
@@ -191,11 +226,52 @@ const regionLive = (() => {
     }
     return {
       feature:{type:'Feature',geometry:{type:'Point',coordinates:coordinate},
-        properties:{id:run.id,number:run.number,prefix:run.number[0],day:run.day,parked,bearing,opacity,speedKmh,label:runLabel(run,t),
+        properties:{id:run.id,number:run.number,prefix:run.number[0],day:run.day,parked,parkedConsist,bearing,opacity,speedKmh,
+          label:runLabel(run,t,parkedConsist ? activeStop : null),
           fallback:!run.osmRouted,singleTrack:Boolean(run.osmRouted && !run.directedTrack),
           priority:Boolean(focus?.edges?.has(edgeKey(x,y,u,v)))}},
       at,
-      coord
+      coord,
+      dwellRank:0,
+      dwellRemaining:activeStop ? Math.max(0,activeStop[2]-t) : Infinity
+    };
+  }
+  function locateStationCall(call,t) {
+    const [,visibleFrom,visibleUntil,,position,gtfs]=call.stop;
+    if (t<visibleFrom || t>=visibleUntil) return null;
+    const {at,pieces}=call.pose;
+    if (!pieces?.length) return null;
+    const legStart=call.origin ? at : -Infinity;
+    const legEnd=call.terminal ? at : Infinity;
+    const project=boundedPieceCurve(pieces,at,legStart,legEnd);
+    const baseCoord=call.origin ? platformExit(project,at,position || (gtfs && toMapCoordinates(gtfs)),at) : project;
+    const coord=leftTrackCurve(baseCoord,call.pose);
+    const coordinate=coord(at);
+    const activePiece=project.piece || pieces[0];
+    const {i}=samplePieceGeo(activePiece,at);
+    const [,x,y]=activePiece[i],[,u,v]=activePiece[Math.min(i+1,activePiece.length-1)];
+    const fallbackBearing=Math.atan2((u-x)*Math.cos(coordinate[1]*Math.PI/180),v-y)*180/Math.PI;
+    const bearing=trackBearingAt(coord,at,30) ?? fallbackBearing;
+    let opacity=1;
+    if (call.origin) {
+      opacity=stationFadeOpacity(t,visibleFrom,Infinity);
+    } else {
+      const rem=visibleUntil-t;
+      if (rem<terminalFadeSeconds) opacity=Math.max(0,rem/terminalFadeSeconds);
+    }
+    const clock=call.origin ? parkedClockText(Math.ceil(visibleUntil-t)) : parkedClockText(t-visibleFrom);
+    const prefixText=call.origin ? '\u5f85\u59cb\u53d1 \u00b7 ' : '\u5df2\u7ec8\u5230 \u00b7 ';
+    let label=call.number+'\n'+prefixText+clock;
+    if (trainLabels.destination && call.destination) label+='\n--> '+call.destination;
+    return {
+      feature:{type:'Feature',geometry:{type:'Point',coordinates:coordinate},
+        properties:{id:call.id,number:call.number,prefix:call.number[0],day:call.day,parked:true,parkedConsist:true,
+          bearing,opacity,speedKmh:0,label,fallback:!call.pose.osmRouted,
+          singleTrack:Boolean(call.pose.osmRouted && !call.pose.directedTrack),priority:false}},
+      at,
+      coord,
+      dwellRank:call.terminal ? 1 : 0,
+      dwellRemaining:call.terminal ? Math.max(0,t-visibleFrom) : Math.max(0,visibleUntil-t)
     };
   }
   function cluster(features, zoom) {
@@ -271,8 +347,20 @@ const regionLive = (() => {
         arrival:run.midnight+arrival*1000,until:run.midnight+until*1000});
       return true;
     }
-    if (zoom>=8 && boardSwitch.checked) for (const call of entry.stationCalls || []) addCall(call,call.stop);
     const displaying=new Set();
+    const profByKey=zoom>=parkedConsistMinZoom ? new Map(entry.runs.map(r=>[runKey(r.id,r.day),r])) : null;
+    const fadeInAtByKey=new Map(), fadeOutAtByKey=new Map();
+    if (zoom>=parkedConsistMinZoom && entry.display?.length) {
+      for (const dRun of entry.display) {
+        const dKey=runKey(dRun.id,dRun.day);
+        const prof=profByKey?.get(dKey);
+        if (!prof) continue;
+        const endGeo=displayEndGeo(dRun,true), nextGeo=runEndpointGeo(prof,dRun.end);
+        if (endGeo && nextGeo && geoDistM(endGeo,nextGeo)>seamlessPlatformGapM) fadeInAtByKey.set(dKey,dRun.end);
+        const startGeo=displayEndGeo(dRun,false), prevGeo=runEndpointGeo(prof,dRun.start);
+        if (startGeo && prevGeo && geoDistM(startGeo,prevGeo)>seamlessPlatformGapM) fadeOutAtByKey.set(dKey,dRun.start);
+      }
+    }
     for (const run of entry.display || []) {
       const sec=(time-run.midnight)/1000;
       const pose=displayMotion(run,sec);
@@ -284,7 +372,11 @@ const regionLive = (() => {
       const coord=curve(pose.at);
       if (zoom>=8 && !inView(coord)) continue;
       const bearing=trackBearingAt(curve,pose.at,30) ?? 0;
-      const opacity=stationFadeOpacity(sec,run.start,run.end);
+      let opacity=zoom>=parkedConsistMinZoom ? 1 : stationFadeOpacity(sec,run.start,run.end);
+      if (zoom>=parkedConsistMinZoom) {
+        if (fadeInAtByKey.get(key)===run.end) opacity=Math.min(opacity,stationFadeOpacity(sec,-Infinity,run.end));
+        if (fadeOutAtByKey.get(key)===run.start) opacity=Math.min(opacity,stationFadeOpacity(sec,run.start,Infinity));
+      }
       const head={type:'Feature',geometry:{type:'Point',coordinates:coord},properties:{
         id:run.id,day:run.day,number:run.number,prefix:run.number[0],parked:false,priority:false,bearing,opacity,
         fallback:!run.osmRouted,singleTrack:Boolean(run.osmRouted && !run.directedTrack),
@@ -293,21 +385,54 @@ const regionLive = (() => {
       features.push(head);
       paths.set(head,{at:pose.at,coord:curve});
     }
+    const parkedCandidates=[], seenParked=new Set();
+    if (zoom>=8) {
+      for (const call of entry.stationCalls || []) {
+        if (boardSwitch.checked) addCall(call,call.stop);
+        if (zoom<parkedConsistMinZoom || (!call.origin && !call.terminal) || !call.pose) continue;
+        const key=runKey(call.id,call.day);
+        if (displaying.has(key) || focus?.selected===key || seenParked.has(key)) continue;
+        const located=locateStationCall(call,(time-call.midnight)/1000);
+        if (!located || !inView(located.feature.geometry.coordinates)) continue;
+        seenParked.add(key);
+        parkedCandidates.push(located);
+      }
+    }
     for (const run of entry.runs) {
       const key=runKey(run.id,run.day);
-      if (zoom>=8 && run.stops.some(stop=>addCall(run,stop))) continue;
+      const inDwell=zoom>=8 && run.stops.some(stop=>addCall(run,stop));
+      if (inDwell && zoom<parkedConsistMinZoom) continue;
       if (displaying.has(key) || focus?.selected===key) continue;
-      const located=locate(run,(time-run.midnight)/1000);
-      if (located) {
-        if (zoom>=8 && !inView(located.feature.geometry.coordinates)) continue;
+      const located=locate(run,(time-run.midnight)/1000,zoom,fadeInAtByKey.get(key) ?? null,fadeOutAtByKey.get(key) ?? null);
+      if (!located) continue;
+      if (zoom>=8 && !inView(located.feature.geometry.coordinates)) continue;
+      if (located.feature.properties.parkedConsist) {
+        if (!seenParked.has(key)) {
+          seenParked.add(key);
+          parkedCandidates.push(located);
+        }
+      } else {
         features.push(located.feature);
         paths.set(located.feature,located);
+      }
+    }
+    if (parkedCandidates.length) {
+      parkedCandidates.sort((left,right)=>(left.dwellRank-right.dwellRank) ||
+        (left.dwellRemaining-right.dwellRemaining) || left.feature.properties.id.localeCompare(right.feature.properties.id));
+      const placed=focus?.parkedPose ? [focus.parkedPose] : [];
+      for (const item of parkedCandidates) {
+        const coord=item.feature.geometry.coordinates;
+        const bearing=item.feature.properties.bearing;
+        if (parkedTrackConflicts(placed,coord,bearing)) continue;
+        placed.push({coord,bearing});
+        features.push(item.feature);
+        paths.set(item.feature,item);
       }
     }
     syncBadges(groups,time);
     const visible=cluster(features,zoom).flatMap(head=>{
       const pose=paths.get(head);
-      if (!pose || head.properties.parked) return [head];
+      if (!pose || (head.properties.parked && !head.properties.parkedConsist)) return [head];
       return trainCarriages(head,pose.at,pose.coord,-Infinity);
     });
     src.setData({type:'FeatureCollection',features:visible});

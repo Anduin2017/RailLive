@@ -95,7 +95,14 @@ function trainLabel(number, next, destination) {
   return label;
 }
 
-function runLabel(run, seconds) {
+function runLabel(run, seconds, activeStop=null) {
+  if (activeStop) {
+    const rem=Math.max(0,Math.ceil(activeStop[2]-seconds));
+    const mm=String(Math.floor(rem/60)).padStart(2,'0'), ss=String(rem%60).padStart(2,'0');
+    let label=run.number+'\n\u505c\u9760 \u00b7 '+mm+':'+ss;
+    if (trainLabels.destination && run.destination) label+='\n--> '+run.destination;
+    return label;
+  }
   return trainLabel(run.number,run.arrivals.find(([arrival])=>arrival>seconds)?.[1],run.destination);
 }
 
@@ -842,8 +849,9 @@ function ensureSelectedTrainSource() {
   }
   // Station ink paints over the train only where their pixels actually meet.
   map.addLayer({id:'selected-train-heading',type:'symbol',source:'selected-train',
-    filter:['==','parked',false],layout:{
-      'icon-image':trainBodyIcon('#7643b5'),'icon-size':selectedTrainScale,'icon-rotate':['get','bearing'],
+    filter:['any',['==','parked',false],['==','parkedConsist',true]],layout:{
+      'icon-image':['case',['==',['get','parked'],true],trainBodyIcon('#7643b5',true),trainBodyIcon('#7643b5',false)],
+      'icon-size':selectedTrainScale,'icon-rotate':['get','bearing'],
       'icon-rotation-alignment':'map','icon-allow-overlap':true,'icon-ignore-placement':true
     },paint:{'icon-opacity':['coalesce',['get','opacity'],1]}},'trip-stop-name');
   map.addLayer({id:'selected-train-caption',type:'symbol',source:'selected-train',filter:['has','caption'],layout:{

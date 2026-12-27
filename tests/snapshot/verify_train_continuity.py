@@ -526,6 +526,10 @@ def _verify_osm_routes_ground_truth(span_index_out: Path) -> dict:
                             zfolds.append((tbl, key, k, round(angle_diff(prev_b, b), 1), round(dm, 1)))
                         prev_b = b
 
+    trip_shape = {
+        tid: (f'trip:{tid}' if f'trip:{tid}' in shape_spans else shape)
+        for tid, shape in trip_shape.items()
+    }
     span_index_out.write_text(
         json.dumps(
             {'tripShape': trip_shape, 'shapeSpans': shape_spans, 'displaySpans': display_spans},
@@ -551,10 +555,89 @@ def _verify_osm_routes_ground_truth(span_index_out: Path) -> dict:
     return report
 
 
+def _verify_cross_leg_seams() -> dict:
+    """Phase D: audit cross-leg station seam continuity across shape_routes and display_routes."""
+    from osm_route_tracks import OSM_ROUTES, angle_diff, dist_m, load_display_route, load_trip_route, unpack_blob
+
+    if not OSM_ROUTES.is_file():
+        return {'enabled': False}
+
+    data_dir = ROOT / 'build/snapshot/data'
+    if not (data_dir / 'trains.sqlite').is_file() or not (data_dir / 'relations.sqlite').is_file():
+        return {'enabled': False}
+
+    with closing(sqlite3.connect((data_dir / 'trains.sqlite').as_uri() + '?mode=ro', uri=True)) as tdb:
+        trip_shp = {r[0]: r[1] for r in tdb.execute('SELECT id, shape FROM trips')}
+    with closing(sqlite3.connect((data_dir / 'relations.sqlite').as_uri() + '?mode=ro', uri=True)) as rdb:
+        anchors_map = {r[0]: unpack_blob(r[1]) for r in rdb.execute('SELECT trip, anchors FROM profiles WHERE anchors IS NOT NULL')}
+    with closing(sqlite3.connect(OSM_ROUTES.as_uri() + '?mode=ro', uri=True)) as odb:
+        disp_by_trip: dict = {}
+        for tid, seq, osm_r in odb.execute('SELECT trip, seq, osm_routed FROM display_routes'):
+            disp_by_trip.setdefault(tid, {})[seq] = bool(osm_r)
+
+    from osm_routing.platform_dispatch import _local_bearing
+
+    disp_total = disp_ok10 = disp_gt10 = 0
+    for tid, seq_osm in disp_by_trip.items():
+        sid = trip_shp.get(tid) or f'inferred:{tid}'
+        route = load_trip_route(tid, sid)
+        anc = anchors_map.get(tid)
+        if not route or not anc or not route[5]:
+            continue
+        ds, coords = route[0], route[1]
+        loaded = {}
+        for sq, is_osm in seq_osm.items():
+            if not is_osm:
+                continue
+            dr = load_display_route(tid, sq)
+            if dr:
+                loaded[sq] = [(p[1], p[2]) for p in dr[0]]
+
+        def check_pair(c_in, v_in, c_out, v_out):
+            nonlocal disp_total, disp_ok10, disp_gt10
+            bi = _local_bearing(c_in, v_in, forward=False)
+            bo = _local_bearing(c_out, v_out, forward=True)
+            if bi is None or bo is None or angle_diff(bi, bo) > 70.0:
+                return
+            d = dist_m(c_in[v_in][0], c_in[v_in][1], c_out[v_out][0], c_out[v_out][1])
+            if d > 500.0:
+                return
+            disp_total += 1
+            if d <= 10.0:
+                disp_ok10 += 1
+            else:
+                disp_gt10 += 1
+
+        for sq, dcoords in loaded.items():
+            if sq + 1 in loaded:
+                check_pair(dcoords, len(dcoords) - 1, loaded[sq + 1], 0)
+            elif sq + 1 < len(anc) and anc[sq + 1] is not None:
+                bi = min(range(len(ds)), key=lambda i: abs(ds[i] - anc[sq + 1]))
+                if abs(ds[bi] - anc[sq + 1]) <= 4.0:
+                    check_pair(dcoords, len(dcoords) - 1, coords, bi)
+            if sq - 1 not in loaded and sq < len(anc) and anc[sq] is not None:
+                bi = min(range(len(ds)), key=lambda i: abs(ds[i] - anc[sq]))
+                if abs(ds[bi] - anc[sq]) <= 4.0:
+                    check_pair(coords, bi, dcoords, 0)
+
+    pct = round(100.0 * disp_ok10 / max(1, disp_total), 2)
+    report = {
+        'enabled': True,
+        'displayNonRevSeams': disp_total,
+        'displaySamePlatform10m': disp_ok10,
+        'displayOver10m': disp_gt10,
+        'displaySamePlatformPct': pct,
+    }
+    print('Phase D (cross-leg station seam continuity):', json.dumps(report, ensure_ascii=False), flush=True)
+    assert pct >= 80.0, f'Cross-leg display same-platform continuity dropped below 80%: {report}'
+    return report
+
+
 def verify(site_dir: Path) -> dict:
     with TemporaryDirectory() as tmp:
         span_index = Path(tmp) / 'span-index.json'
         phase_a = _verify_osm_routes_ground_truth(span_index)
+        phase_d = _verify_cross_leg_seams()
         proc = subprocess.run(
             [
                 'node',
@@ -574,7 +657,7 @@ def verify(site_dir: Path) -> dict:
             print(proc.stderr.strip(), file=sys.stderr, flush=True)
         if proc.returncode != 0:
             raise SystemExit(proc.returncode)
-        return {'phaseA': phase_a, 'phaseBC': json.loads(proc.stdout)}
+        return {'phaseA': phase_a, 'phaseD': phase_d, 'phaseBC': json.loads(proc.stdout)}
 
 
 if __name__ == '__main__':

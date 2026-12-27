@@ -42,6 +42,15 @@ class TrainRenderContinuityUnitTest(unittest.TestCase):
         self.assertEqual(_slice_refs(blocks, 3, 5), [('B', 2000.0)])
         self.assertEqual(_slice_refs(blocks, 2, 2), [('A', 0.0)])
 
+        # _endpoint_pose slices compact origin/terminal geometry refs with exact mileage & flags
+        from space_tiles import _endpoint_pose
+        ds_ep = [0.0, 100.0, 500.0, 1800.0, 2000.0]
+        blocks_ep = ([0, 2], [2, 4], [(10, 0.0), (11, 500.0)])
+        spans_ep = [[0, 4, 0.0, 2000.0, 3]]
+        self.assertEqual(_endpoint_pose(ds_ep, blocks_ep, spans_ep, 0.0), [0.0, [(10, 0.0)], 3])
+        self.assertEqual(_endpoint_pose(ds_ep, blocks_ep, spans_ep, 2000.0), [2000.0, [(11, 500.0)], 3])
+        self.assertIsNone(_endpoint_pose(ds_ep, blocks_ep, spans_ep, None))
+
     def test_piecewise_bounded_curve_and_motion_path_prevent_all_four_bug_classes(self):
         node_code = r"""
 const fs = require('node:fs');
@@ -52,6 +61,7 @@ let zoomLevel = 16.2;
 const sandbox = {
   Math,
   Number,
+  String,
   Object,
   Array,
   Uint8Array,
@@ -265,6 +275,66 @@ for (const gapM of [5, 27, 215]) {
   const cars = trainCarriages(head, 100000, curve, -Infinity, 1);
   assert.equal(cars.length, 5);
   assert.ok(bearingDeltaDeg(cars[0].properties.bearing, cars[4].properties.bearing) > 5.0);
+}
+
+// 7. Phase 2: High-zoom parked consist anti-pile-up & arrival-piece binding on reversals.
+{
+  const {parkedTrackConflicts} = sandbox;
+  assert.equal(vm.runInContext('parkedConsistMinZoom', sandbox), 14.5);
+  const track3 = {coord: pt(0, 0), bearing: 90};
+  // Same track exact overlap -> blocked
+  assert.equal(parkedTrackConflicts([track3], pt(0, 0), 90), true);
+  // Same track slight 120 m longitudinal offset or 180 deg reverse -> blocked
+  assert.equal(parkedTrackConflicts([track3], pt(120, 1.5), 270), true);
+  // Adjacent parallel track 5.0 m away -> allowed side-by-side!
+  assert.equal(parkedTrackConflicts([track3], pt(0, 5.0), 90), false);
+  // Across island platform 14.0 m away -> allowed side-by-side!
+  assert.equal(parkedTrackConflicts([track3], pt(0, -14.0), 270), false);
+  // Dual-berth mega platform 280 m ahead along same track -> allowed end-to-end!
+  assert.equal(parkedTrackConflicts([track3], pt(280, 0), 90), false);
+
+  // trainCarriages forwards parkedConsist onto every trailing carriage
+  zoomLevel = 16.2;
+  const platPiece = straightPiece(0, 1000, 0, 0, 90);
+  const pCurve = boundedPieceCurve([platPiece], 500, 0, 500);
+  const pHead = {
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: pCurve(500)},
+    properties: {id: 'G7009', day: '2026-12-27', state: 'stop', parked: true, parkedConsist: true, prefix: 'G', bearing: 90, opacity: 1},
+  };
+  const pCars = trainCarriages(pHead, 500, pCurve, -Infinity, 1);
+  assert.ok(pCars.length >= 16);
+  assert.ok(pCars.every(c => c.properties.parked === true && c.properties.parkedConsist === true));
+
+  // Phase 3: origin (at=0 backward C1 tangent) & terminal (at=1000) parked consists + clock formatting
+  const {parkedClockText} = sandbox;
+  assert.equal(parkedClockText(120), '02:00');
+  assert.equal(parkedClockText(65.9), '01:05');
+  assert.equal(parkedClockText(-5), '00:00');
+  const origCurve = boundedPieceCurve([platPiece], 0, 0, 1000);
+  const origHead = {
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: origCurve(0)},
+    properties: {id: 'G7_ORIG', day: '2026-12-27', parked: true, parkedConsist: true, prefix: 'G', bearing: trackBearingAt(origCurve, 0, 30), opacity: 1},
+  };
+  const origCars = trainCarriages(origHead, 0, origCurve, -Infinity, 1);
+  assertCleanConsist(origCars, 90, ([, y]) => Math.abs((y - lat) * mLat), 'Phase3 origin at=0');
+  const termCurve = boundedPieceCurve([platPiece], 1000, 0, 1000);
+  const termHead = {
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: termCurve(1000)},
+    properties: {id: 'G7_TERM', day: '2026-12-27', parked: true, parkedConsist: true, prefix: 'G', bearing: trackBearingAt(termCurve, 1000, 30), opacity: 1},
+  };
+  const termCars = trainCarriages(termHead, 1000, termCurve, -Infinity, 1);
+  assertCleanConsist(termCars, 90, ([, y]) => Math.abs((y - lat) * mLat), 'Phase3 terminal at=1000');
+
+  // Seam gap detector: returns 0 for continuous single-piece tracks and exact distance for disjoint seams.
+  const {pieceSeamGapM} = sandbox;
+  assert.equal(pieceSeamGapM([platPiece], 500), 0);
+  const disjointA = straightPiece(0, 500, 0, 0, 90);
+  const disjointB = straightPiece(500, 1000, 500, 80, 90);
+  assert.ok(pieceSeamGapM([disjointA, disjointB], 500) > 75 && pieceSeamGapM([disjointA, disjointB], 500) < 85);
+  assert.equal(pieceSeamGapM([disjointA, disjointB], 250), 0);
 }
 
 process.stdout.write('OK\n');

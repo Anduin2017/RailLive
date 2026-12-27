@@ -40,13 +40,18 @@ from .geometry import (
 )
 from .graph import DirEdge, OsmRailGraph
 from .matcher import match_corridor
+from .station_splice import splice_station_departure
+from .platform_dispatch import dispatch_hub_platforms
+from .seam_stitch import stitch_display_seams, stitch_shape_internal_seams
 from .pipeline import (
     build,
     compute_cache_key,
     flags_for_range,
+    has_trip_route,
     load_display_route,
     load_osm_route_summary,
     load_shape_route,
+    load_trip_route,
     main,
     resolve_osm_archive,
 )
@@ -72,14 +77,19 @@ __all__ = [
     'compute_cache_key',
     'decode_microdeg',
     'detect_reversals',
+    'dispatch_hub_platforms',
+    'stitch_display_seams',
+    'stitch_shape_internal_seams',
     'dist_m',
     'flags_for_range',
     'gtfs_dist_m',
+    'has_trip_route',
     'inject_stops_into_polyline',
     'is_fast_train_number',
     'load_display_route',
     'load_osm_route_summary',
     'load_shape_route',
+    'load_trip_route',
     'main',
     'match_corridor',
     'meters_xy',
@@ -95,6 +105,7 @@ __all__ = [
     'resolve_osm_archive',
     'sanitize_way_zfolds',
     'simplify_dp_m',
+    'splice_station_departure',
     'split_span_into_chunks',
     'strip_endpoint_hooks',
     'unpack_blob',

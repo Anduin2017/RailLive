@@ -40,6 +40,9 @@ from .geometry import (
     unpack_track_arrays,
 )
 from .graph import OsmRailGraph
+from .platform_dispatch import _build_rev_turn_adj, dispatch_hub_platforms
+from .seam_stitch import stitch_display_seams, stitch_shape_internal_seams
+from .station_splice import end_chord_bearing, splice_station_departure
 
 _SCHEMA_SQL = """
     CREATE TABLE meta(signature TEXT, cache_key TEXT, enabled INTEGER);
@@ -510,14 +513,21 @@ def _solve_unique_chunks(graph: OsmRailGraph, unique_chunks: dict, workers: int)
 class _RouteAssembler:
     """Assemble stop-anchored reparameterized trajectories with true denominator accounting."""
 
-    def __init__(self, chunk_results: Dict[Tuple, dict]):
+    def __init__(self, chunk_results: Dict[Tuple, dict], graph: Optional[OsmRailGraph] = None):
         self.chunk_results = chunk_results
+        self.graph = graph
+        self.splice_cache: Dict[Tuple, Optional[List[Tuple[float, float]]]] = {}
         self.chunk_ok = 0
         self.chunk_fail_reasons: collections.Counter = collections.Counter()
         self.pass2_hsr_fixes = 0
         self.pass2_conv_fixes = 0
         self.relaxed_bearing_fixes = 0
         self.rescue_split_fixes = 0
+        self.station_seams_total = 0
+        self.same_platform_seams = 0
+        self.throat_splices_applied = 0
+        self.platform_arrivals = 0
+        self.platform_departures = 0
         self.total_km = 0.0
         self.osm_km = 0.0
         self.directed_km = 0.0
@@ -537,6 +547,9 @@ class _RouteAssembler:
         leg_bounds: Dict[int, List[int]] = {}
         cursor = 0
         shape_osm_m = shape_dir_m = shape_tot_m = 0.0
+        prev_ok_end_eid: Optional[int] = None
+        prev_ok_end_brg: Optional[float] = None
+        prev_ok_end_d: Optional[float] = None
 
         def append_segment(seg_ds, seg_coords, seg_spans, leg_idx):
             if not seg_coords:
@@ -576,6 +589,7 @@ class _RouteAssembler:
                 self.total_km += gap_m / 1000.0
                 self.fallback_km += gap_m / 1000.0
                 append_segment(gap_ds, gap_coords, [(0, len(gap_coords) - 1, gap_ds[0], gap_ds[-1], 0)], None)
+                prev_ok_end_eid = prev_ok_end_brg = prev_ok_end_d = None
             for ca, cb, ckey in chunk_refs:
                 c_orig_coords = coords[ca:cb + 1]
                 c_orig_ds = ds[ca:cb + 1]
@@ -594,6 +608,10 @@ class _RouteAssembler:
                         self.relaxed_bearing_fixes += 1
                     if res.get('rescueSplit'):
                         self.rescue_split_fixes += 1
+                    if res.get('endIsPlatform'):
+                        self.platform_arrivals += 1
+                    if res.get('startIsPlatform'):
+                        self.platform_departures += 1
                     flg = res['flags']
                     shape_osm_m += c_len_m
                     self.osm_km += c_len_m / 1000.0
@@ -606,15 +624,41 @@ class _RouteAssembler:
                         self.hsr_on_conv_near_hsr_km += res.get('rNearHsrM', 0.0) / 1000.0
                     elif tier == 'conv':
                         self.conv_on_hsr_near_conv_km += res.get('hsrNearRM', 0.0) / 1000.0
+                    matched_coords = res['coords']
+                    if (
+                        out_coords
+                        and prev_ok_end_d is not None
+                        and abs(c_orig_ds[0] - prev_ok_end_d) < 0.05
+                    ):
+                        self.station_seams_total += 1
+                        prev_pt = out_coords[-1]
+                        seam_gap = dist_m(prev_pt[0], prev_pt[1], matched_coords[0][0], matched_coords[0][1])
+                        if seam_gap <= 1.5:
+                            self.same_platform_seams += 1
+                        elif self.graph is not None and prev_ok_end_eid is not None and prev_ok_end_brg is not None and c_len_m >= 1000.0:
+                            skey = (prev_ok_end_eid, round(prev_pt[0], 6), round(prev_pt[1], 6), ckey)
+                            if skey not in self.splice_cache:
+                                self.splice_cache[skey] = splice_station_departure(
+                                    self.graph, prev_ok_end_eid, prev_pt, prev_ok_end_brg, res, tier, stop_coords,
+                                )
+                            spliced = self.splice_cache[skey]
+                            if spliced is not None:
+                                matched_coords = spliced
+                                self.throat_splices_applied += 1
+                                self.same_platform_seams += 1
                     seg_ds, seg_coords, seg_spans = reparameterize_chunk_with_stops(
-                        res['coords'], c_orig_ds, c_orig_coords, stop_coords, flg
+                        matched_coords, c_orig_ds, c_orig_coords, stop_coords, flg
                     )
+                    prev_ok_end_eid = res.get('endEid')
+                    prev_ok_end_brg = end_chord_bearing(seg_coords) if len(seg_coords) >= 2 else None
+                    prev_ok_end_d = c_orig_ds[-1]
                 else:
                     self.chunk_fail_reasons[res['reason']] += 1
                     self.fallback_km += c_len_m / 1000.0
                     seg_coords = [(round(x, 6), round(y, 6)) for x, y in c_orig_coords]
                     seg_ds = list(c_orig_ds)
                     seg_spans = [(0, len(seg_coords) - 1, seg_ds[0], seg_ds[-1], 0)]
+                    prev_ok_end_eid = prev_ok_end_brg = prev_ok_end_d = None
                 append_segment(seg_ds, seg_coords, seg_spans, leg_idx)
             cursor = g_b
 
@@ -648,6 +692,147 @@ class _RouteAssembler:
         directed_flag = 1 if (shape_tot_m > 0 and shape_dir_m / shape_tot_m >= 0.45) else 0
         osm_flag = 1 if (shape_tot_m > 0 and shape_osm_m / shape_tot_m >= 0.45) else 0
         return [round(d, 2) for d in out_ds], out_coords, out_spans, new_legs, directed_flag, osm_flag
+
+
+def _assemble_and_write_routes(
+    output_path: Path,
+    graph: OsmRailGraph,
+    chunk_results: dict,
+    shape_plans: dict,
+    display_plans: list,
+    trains_db: Path,
+    relations_db: Path,
+    region_db: Path,
+    trip_class_map: Dict[str, str],
+    tier_trip_counts: collections.Counter,
+    unique_chunks: dict,
+    reversal_splits: int,
+    resolved_archive: Path,
+    match_seconds: float,
+    t_total: float,
+    workers: int,
+    rel_sig: str,
+    cache_key: str,
+) -> dict:
+    t_write = time.monotonic()
+    assembler = _RouteAssembler(chunk_results, graph=graph)
+    shape_full_routes = {}
+    shape_tiers = {}
+    shape_stops = {}
+    shape_osm_count = shape_dir_count = 0
+    for sid, (coords, ds, sc, legs, tier, planned) in shape_plans.items():
+        ods, ocoords, ospans, olegs, dflag, oflag = assembler.assemble(coords, ds, sc, legs, planned, tier)
+        shape_osm_count += oflag
+        shape_dir_count += dflag
+        shape_full_routes[sid] = (ods, ocoords, ospans, olegs, dflag, oflag)
+        shape_tiers[sid] = tier
+        shape_stops[sid] = sc
+
+    rev_adj = _build_rev_turn_adj(graph)
+    shape_bridge_metrics = stitch_shape_internal_seams(graph, rev_adj, shape_tiers, shape_stops, shape_full_routes)
+    trip_overrides, dispatch_metrics = dispatch_hub_platforms(
+        graph, trains_db, relations_db, trip_class_map, shape_full_routes,
+    )
+
+    display_full_routes = {}
+    disp_osm_count = 0
+    for trip, seq, coords, ds, sc, tier, planned in display_plans:
+        ods, ocoords, ospans, _, dflag, oflag = assembler.assemble(coords, ds, sc, None, planned, tier)
+        disp_osm_count += oflag
+        display_full_routes[(trip, seq)] = (ods, ocoords, ospans, dflag, oflag)
+
+    display_stitch_metrics = stitch_display_seams(
+        graph, rev_adj, trains_db, relations_db, trip_class_map,
+        shape_full_routes, trip_overrides, display_full_routes,
+    )
+
+    tmp = output_path.with_suffix('.building')
+    tmp.unlink(missing_ok=True)
+    with closing(sqlite3.connect(tmp)) as out:
+        out.executescript(_SCHEMA_SQL)
+        shape_outputs = {}
+        for sid, (ods, ocoords, ospans, olegs, dflag, oflag) in shape_full_routes.items():
+            shape_outputs[sid] = (ocoords, ospans, olegs)
+            out.execute(
+                'INSERT INTO shape_routes VALUES(?,?,?,?,?,?)',
+                (sid, pack_track_arrays(ods, ocoords), pack_json_raw(ospans),
+                 pack_json_raw(olegs) if olegs is not None else None, dflag, oflag),
+            )
+        del shape_full_routes
+        for trip_key, (ods, ocoords, ospans, olegs, dflag, oflag) in trip_overrides.items():
+            out.execute(
+                'INSERT INTO shape_routes VALUES(?,?,?,?,?,?)',
+                (trip_key, pack_track_arrays(ods, ocoords), pack_json_raw(ospans),
+                 pack_json_raw(olegs) if olegs is not None else None, dflag, oflag),
+            )
+        del trip_overrides
+        for (trip, seq), (ods, ocoords, ospans, dflag, oflag) in display_full_routes.items():
+            out.execute(
+                'INSERT INTO display_routes VALUES(?,?,?,?,?,?)',
+                (trip, seq, pack_track_arrays(ods, ocoords), pack_json_raw(ospans), dflag, oflag),
+            )
+        del display_full_routes
+
+        t_metrics = time.monotonic()
+        metric_rows = _build_osm_trip_metrics(trains_db, region_db, shape_outputs, workers)
+        out.executemany('INSERT INTO trip_metrics VALUES(?,?,?,?)', metric_rows)
+        metrics_seconds = round(time.monotonic() - t_metrics, 2)
+
+        total_chunks = assembler.chunk_ok + sum(assembler.chunk_fail_reasons.values())
+        summary = {
+            'enabled': True,
+            'algoVersion': ALGO_VERSION,
+            'archive': resolved_archive.name,
+            'graphBuildSeconds': graph.build_seconds,
+            'matchSeconds': match_seconds,
+            'metricsSeconds': metrics_seconds,
+            'writeSeconds': round(time.monotonic() - t_write, 2),
+            'totalSeconds': round(time.monotonic() - t_total, 2),
+            'workers': workers,
+            'tierTripCounts': dict(tier_trip_counts),
+            'uniqueChunks': len(unique_chunks),
+            'chunksTotal': total_chunks,
+            'chunksMatched': assembler.chunk_ok,
+            'chunkSuccessPct': round(100.0 * assembler.chunk_ok / max(1, total_chunks), 2),
+            'pass2HsrFixes': assembler.pass2_hsr_fixes,
+            'pass2ConvFixes': assembler.pass2_conv_fixes,
+            'relaxedBearingFixes': assembler.relaxed_bearing_fixes,
+            'rescueSplitFixes': assembler.rescue_split_fixes,
+            'stationSeamsTotal': assembler.station_seams_total,
+            'samePlatformSeams': assembler.same_platform_seams,
+            'samePlatformPct': round(100.0 * assembler.same_platform_seams / max(1, assembler.station_seams_total), 2),
+            'throatSplicesApplied': assembler.throat_splices_applied,
+            'platformArrivalPct': round(100.0 * assembler.platform_arrivals / max(1, assembler.chunk_ok), 2),
+            'platformDeparturePct': round(100.0 * assembler.platform_departures / max(1, assembler.chunk_ok), 2),
+            **shape_bridge_metrics,
+            **dispatch_metrics,
+            **display_stitch_metrics,
+            'fallbackReasons': dict(assembler.chunk_fail_reasons.most_common()),
+            'reversalSplits': reversal_splits,
+            'totalKm': round(assembler.total_km, 1),
+            'osmRoutedKm': round(assembler.osm_km, 1),
+            'osmRoutedKmPct': round(100.0 * assembler.osm_km / max(1e-6, assembler.total_km), 2),
+            'directedKm': round(assembler.directed_km, 1),
+            'directedKmPct': round(100.0 * assembler.directed_km / max(1e-6, assembler.total_km), 2),
+            'singleTrackOsmKm': round(assembler.single_track_osm_km, 1),
+            'singleTrackOsmKmPct': round(100.0 * assembler.single_track_osm_km / max(1e-6, assembler.total_km), 2),
+            'fallbackKm': round(assembler.fallback_km, 1),
+            'hsrStrictOnConvNearHsrKm': round(assembler.hsr_on_conv_near_hsr_km, 1),
+            'convOnHsrNearConvKm': round(assembler.conv_on_hsr_near_conv_km, 1),
+            'shapesTotal': len(shape_plans),
+            'shapesOsmRouted': shape_osm_count,
+            'shapesDirected': shape_dir_count,
+            'displayLegsTotal': len(display_plans),
+            'displayLegsOsmRouted': disp_osm_count,
+            'origVerticesTotal': assembler.orig_verts_total,
+            'newVerticesTotal': assembler.new_verts_total,
+            'vertexRatio': round(assembler.new_verts_total / max(1, assembler.orig_verts_total), 3),
+        }
+        out.execute('INSERT INTO meta VALUES(?,?,1)', (rel_sig, cache_key))
+        out.execute('INSERT INTO summary VALUES(?)', (json.dumps(summary, ensure_ascii=False),))
+        out.commit()
+    tmp.replace(output_path)
+    return summary
 
 
 def build(
@@ -718,84 +903,12 @@ def build(
     graph = OsmRailGraph(resolved_archive)
     workers = jobs or min(12, os.cpu_count() or 4)
     chunk_results, match_seconds = _solve_unique_chunks(graph, unique_chunks, workers)
-
-    t_write = time.monotonic()
-    assembler = _RouteAssembler(chunk_results)
-    tmp = output_path.with_suffix('.building')
-    tmp.unlink(missing_ok=True)
-    with closing(sqlite3.connect(tmp)) as out:
-        out.executescript(_SCHEMA_SQL)
-        shape_osm_count = shape_dir_count = 0
-        shape_outputs = {}
-        for sid, (coords, ds, sc, legs, tier, planned) in shape_plans.items():
-            ods, ocoords, ospans, olegs, dflag, oflag = assembler.assemble(coords, ds, sc, legs, planned, tier)
-            shape_osm_count += oflag
-            shape_dir_count += dflag
-            shape_outputs[sid] = (ocoords, ospans, olegs)
-            out.execute(
-                'INSERT INTO shape_routes VALUES(?,?,?,?,?,?)',
-                (sid, pack_track_arrays(ods, ocoords), pack_json_raw(ospans),
-                 pack_json_raw(olegs) if olegs is not None else None, dflag, oflag),
-            )
-        disp_osm_count = 0
-        for trip, seq, coords, ds, sc, tier, planned in display_plans:
-            ods, ocoords, ospans, _, dflag, oflag = assembler.assemble(coords, ds, sc, None, planned, tier)
-            disp_osm_count += oflag
-            out.execute(
-                'INSERT INTO display_routes VALUES(?,?,?,?,?,?)',
-                (trip, seq, pack_track_arrays(ods, ocoords), pack_json_raw(ospans), dflag, oflag),
-            )
-
-        t_metrics = time.monotonic()
-        metric_rows = _build_osm_trip_metrics(trains_db, region_db, shape_outputs, workers)
-        out.executemany('INSERT INTO trip_metrics VALUES(?,?,?,?)', metric_rows)
-        metrics_seconds = round(time.monotonic() - t_metrics, 2)
-
-        total_chunks = assembler.chunk_ok + sum(assembler.chunk_fail_reasons.values())
-        summary = {
-            'enabled': True,
-            'algoVersion': ALGO_VERSION,
-            'archive': resolved_archive.name,
-            'graphBuildSeconds': graph.build_seconds,
-            'matchSeconds': match_seconds,
-            'metricsSeconds': metrics_seconds,
-            'writeSeconds': round(time.monotonic() - t_write, 2),
-            'totalSeconds': round(time.monotonic() - t_total, 2),
-            'workers': workers,
-            'tierTripCounts': dict(tier_trip_counts),
-            'uniqueChunks': len(unique_chunks),
-            'chunksTotal': total_chunks,
-            'chunksMatched': assembler.chunk_ok,
-            'chunkSuccessPct': round(100.0 * assembler.chunk_ok / max(1, total_chunks), 2),
-            'pass2HsrFixes': assembler.pass2_hsr_fixes,
-            'pass2ConvFixes': assembler.pass2_conv_fixes,
-            'relaxedBearingFixes': assembler.relaxed_bearing_fixes,
-            'rescueSplitFixes': assembler.rescue_split_fixes,
-            'fallbackReasons': dict(assembler.chunk_fail_reasons.most_common()),
-            'reversalSplits': reversal_splits,
-            'totalKm': round(assembler.total_km, 1),
-            'osmRoutedKm': round(assembler.osm_km, 1),
-            'osmRoutedKmPct': round(100.0 * assembler.osm_km / max(1e-6, assembler.total_km), 2),
-            'directedKm': round(assembler.directed_km, 1),
-            'directedKmPct': round(100.0 * assembler.directed_km / max(1e-6, assembler.total_km), 2),
-            'singleTrackOsmKm': round(assembler.single_track_osm_km, 1),
-            'singleTrackOsmKmPct': round(100.0 * assembler.single_track_osm_km / max(1e-6, assembler.total_km), 2),
-            'fallbackKm': round(assembler.fallback_km, 1),
-            'hsrStrictOnConvNearHsrKm': round(assembler.hsr_on_conv_near_hsr_km, 1),
-            'convOnHsrNearConvKm': round(assembler.conv_on_hsr_near_conv_km, 1),
-            'shapesTotal': len(shape_plans),
-            'shapesOsmRouted': shape_osm_count,
-            'shapesDirected': shape_dir_count,
-            'displayLegsTotal': len(display_plans),
-            'displayLegsOsmRouted': disp_osm_count,
-            'origVerticesTotal': assembler.orig_verts_total,
-            'newVerticesTotal': assembler.new_verts_total,
-            'vertexRatio': round(assembler.new_verts_total / max(1, assembler.orig_verts_total), 3),
-        }
-        out.execute('INSERT INTO meta VALUES(?,?,1)', (rel_sig, cache_key))
-        out.execute('INSERT INTO summary VALUES(?)', (json.dumps(summary, ensure_ascii=False),))
-        out.commit()
-    tmp.replace(output_path)
+    summary = _assemble_and_write_routes(
+        output_path, graph, chunk_results, shape_plans, display_plans,
+        trains_db, relations_db, region_db, trip_class_map, tier_trip_counts,
+        unique_chunks, reversal_splits, resolved_archive, match_seconds,
+        t_total, workers, rel_sig, cache_key,
+    )
 
     try:
         route_cache_dir.mkdir(parents=True, exist_ok=True)
@@ -851,6 +964,25 @@ def _osm_routes_enabled() -> bool:
             return bool(row and row[0])
     except sqlite3.Error:
         return False
+
+
+@lru_cache(maxsize=1)
+def _dispatched_trip_keys() -> frozenset:
+    if not _osm_routes_enabled():
+        return frozenset()
+    with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
+        return frozenset(r[0] for r in db.execute("SELECT shape FROM shape_routes WHERE shape LIKE 'trip:%'"))
+
+
+def has_trip_route(trip: str) -> bool:
+    return bool(trip and f'trip:{trip}' in _dispatched_trip_keys())
+
+
+def load_trip_route(trip: str, shape: str):
+    """Return per-trip dispatched platform route when present, else shared shape route."""
+    if has_trip_route(trip):
+        return load_shape_route(f'trip:{trip}')
+    return load_shape_route(shape)
 
 
 @lru_cache(maxsize=256)
