@@ -13,7 +13,7 @@ const national = [[69, 18], [135, 56]];
 let panelVersion = 0;
 const defaultPageTitle = document.title;
 const pageBrandSuffix = ' · 中国铁路实况';
-const shareQueryKeys = ['train', 'trip', 'date', 'station', 'line', 'q', 'spot'];
+const shareQueryKeys = ['train', 'trip', 'date', 'station', 'line', 'q', 'spot', 'diagram'];
 const routingDebug = new URLSearchParams(location.search).get('debug') === 'routing';
 const routingDebugPill = document.querySelector('#routing-debug-pill');
 let debugViewportStats = null;
@@ -644,7 +644,10 @@ function showLine(name, origin = '', station = null, focusView = followView.line
   }, line => {
     if (!line.mapUnresolved) {
       const shareKey = line.missingEid && /^[0-9a-f]{32}$/.test(name) ? name : line.name;
-      syncShareState({line: shareKey}, `${line.name}${pageBrandSuffix}`);
+      const curParams = new URLSearchParams(location.search);
+      const wantDiag = curParams.get('diagram') === '1';
+      const wantDate = wantDiag && /^\d{4}-\d{2}-\d{2}$/.test(curParams.get('date') || '') ? curParams.get('date') : null;
+      syncShareState({line: shareKey, ...(wantDiag ? {diagram: '1'} : {}), ...(wantDate ? {date: wantDate} : {})}, `${line.name}${pageBrandSuffix}`);
     }
     section(line.name, !line.mapUnresolved);
     if (!line.points?.length) setLineRoute(line, []);
@@ -739,6 +742,7 @@ function showLine(name, origin = '', station = null, focusView = followView.line
         if (point.region) el('small', point.region, detail);
         if (point.mileage) el('span', point.mileage, item, 'line-mileage');
       }
+      if (typeof lineDiagram !== 'undefined') lineDiagram.attachToLinePanel(line, items, panel);
     }
     if (choices) {
       choices.setAttribute('role', 'group');
