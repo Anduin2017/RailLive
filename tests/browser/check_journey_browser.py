@@ -72,24 +72,27 @@ async def check(ev, wait):
     assert await ev("q('.journey-stops .parked').innerText.includes('停靠中 · 06:00 后开') && q('.journey-speed b').textContent==='0' && q('.journey-arrival').innerText.includes('06:00') && q('.journey-arrival').innerText.includes('苏州北')")
     await ev("seek(12*3600+22*60)")
     assert await ev("visibleStops().length===6 && visibleStops()[3].innerText.includes('已离站') && visibleStops()[4].innerText.includes('下一站 · 45:00') && !q('.relation-marker')")
-    # A timed intermediate stop resets the tail even though the path extends behind it.
+    # Departing an intermediate stop keeps the full physical consist intact with smooth fade-in
+    # (no single-car emergence chopping) and retracts identically on reverse seek.
     assert await ev("""(()=>{
       map.setZoom(12);
       const start=12*3600+22*60;
-      const counts=[];
+      const counts=[], opacities=[];
       for(let offset=0;offset<=120;offset+=3){
         seek(start+offset);
         const parts=map.getSource('selected-train')._data.features;
         if (!parts[0].properties.caption || parts.slice(1).some(f=>f.properties.caption)) return false;
         counts.push(parts.length);
+        opacities.push(parts[0].properties.opacity ?? 1);
       }
-      if([...new Set(counts)].join()!=='1,2,3,4,5')return false;
+      if(!counts.every(c=>c===5) || !(opacities[0] < opacities.at(-1) && opacities.at(-1) === 1))return false;
       return counts.every((count,i)=>{
         const j=counts.length-1-i;
         seek(start+3*j);
-        return map.getSource('selected-train')._data.features.length===counts[j];
+        const parts=map.getSource('selected-train')._data.features;
+        return parts.length===counts[j] && Math.abs((parts[0].properties.opacity ?? 1)-opacities[j])<1e-6;
       });
-    })()"""), 'Carriages must emerge one by one and retract identically on reverse seek.'
+    })()"""), 'Full consist must fade in smoothly on departure and mirror identically on reverse seek.'
     await ev("seek(12*3600+23*60)")
     assert await ev("q('.journey-speed b').textContent==='91'"), 'G1211 calibrated start one minute out of Nanjing South'
     await ev("seek(13*3600+10*60)")
@@ -99,6 +102,12 @@ async def check(ev, wait):
     await ev("seek(7*3600);lookup('G1211')")
     await wait("visibleStops()[0]?.innerText.includes('待始发') && q('.journey-header')?.innerText.includes('等待始发') && q('.live-runs').hidden")
     await ev("seek(19*3600+22*60);lookup('Z164')")
+    await wait("q('.live-runs') || q('#panel .result')")
+    await ev("""(() => {
+      if (q('.live-runs') && !q('.live-runs').hidden) return;
+      const hit = [...document.querySelectorAll('#panel .result')].find(b => b.textContent.includes('Z164'));
+      if (hit) hit.click();
+    })()""")
     await wait("q('.live-runs') && !q('.live-runs').hidden && q('.live-runs').innerText.includes('西宁')")
     print('Passed G1211 arrival, dwell, departure, terminus, pre-departure and Z164 overlap.')
 

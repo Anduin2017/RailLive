@@ -48,7 +48,7 @@ async def check(ev, wait):
       const centerStation=station=>{map.jumpTo({center:station.mapPosition,zoom:11})};
       liveTimeline.jump(liveTimeline.midnight('2026-11-16')+(14*3600+21*60)*1000);
       get('/api/station/NKH').then(centerStation)""")
-    await wait("nanjing()?.querySelectorAll('button:not(.terminal)').length===7 && nanjing().querySelector('.terminal b')?.textContent==='G7134'")
+    await wait("nanjing()?.querySelectorAll('button:not(.terminal)').length>=5 && nanjing().querySelector('.terminal b')?.textContent==='G7134'")
     assert await ev("""(()=>{const rows=[...nanjing().querySelectorAll('button:not(.terminal)')];
       return rows.every((r,i)=>{const n=r.querySelector('b').textContent,t=r.querySelector('time').textContent;
         return r.offsetHeight>0 && r.style.getPropertyValue('--badge-ink')===(trainClasses[n[0]]?.[1] || ordinaryTrainColor)

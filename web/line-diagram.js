@@ -557,21 +557,17 @@ if (typeof document !== 'undefined') {
         targetCtx.fillText(tag, bx + tw / 2, top - 15);
       }
 
-      // 7. Left Y-axis station names + mileage (collision-free)
+      // 7. Left Y-axis station names + mileage (collision-free, reserving terminus clearance)
       targetCtx.textBaseline = 'middle';
       targetCtx.textAlign = 'right';
       let lastLabelY = -Infinity;
       const minGap = isNarrow ? 13 : 15;
+      const terminusY = yAt(stns[stns.length - 1].km);
       for (let i = 0; i < stns.length; i++) {
         const st = stns[i];
         const y = yAt(st.km);
         const isLast = i === stns.length - 1;
-        if (!isLast && y - lastLabelY < minGap) continue;
-        if (isLast && y - lastLabelY < minGap && i > 0) {
-          // Clear tiny previous label overlap so terminus always shows clearly.
-          targetCtx.fillStyle = pal.axisBg;
-          targetCtx.fillRect(0, y - minGap / 2, left - 2, minGap);
-        }
+        if (!isLast && (y - lastLabelY < minGap || (i > 0 && terminusY - y < minGap))) continue;
         lastLabelY = y;
         targetCtx.fillStyle = pal.text;
         targetCtx.font = (i === 0 || isLast ? '650 ' : '500 ') + (isNarrow ? '10px' : '11px') + ' system-ui, -apple-system, sans-serif';

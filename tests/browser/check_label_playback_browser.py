@@ -23,11 +23,17 @@ async def check(ev,wait):
             samples++;
             if(!f)absent++;
             else {
+              // Labels use text-variable-anchor so they may dodge to top/left/right near stations or trains.
+              // Probe a compact box around the train anchor for dark label ink to catch any fade-out flicker.
               const p=map.project(f.geometry.coordinates), k=canvas.width/canvas.clientWidth;
-              const w=Math.ceil(46*k), h=Math.ceil(17*k), pixels=new Uint8Array(w*h*4);
-              gl.readPixels(Math.round((p.x-23)*k),canvas.height-Math.round((p.y-10-14.4*f.properties.label.split('\\n').length)*k)-h,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+              const halfW=76, halfH=46;
+              const w=Math.ceil(halfW*2*k), h=Math.ceil(halfH*2*k), pixels=new Uint8Array(w*h*4);
+              const rx=Math.max(0,Math.round((p.x-halfW)*k));
+              const ry=Math.max(0,canvas.height-Math.round((p.y+halfH)*k));
+              const cw=Math.min(w,canvas.width-rx), ch=Math.min(h,canvas.height-ry);
+              gl.readPixels(rx,ry,cw,ch,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
               let ink=0;
-              for(let i=0;i<pixels.length;i+=4)
+              for(let i=0;i<cw*ch*4;i+=4)
                 if(pixels[i]<130 && pixels[i+1]-pixels[i]>14 && pixels[i+1]-pixels[i]<32 && pixels[i+2]>pixels[i+1] && pixels[i+2]-pixels[i+1]<8)ink++;
               if(ink<12)weak++;
             }

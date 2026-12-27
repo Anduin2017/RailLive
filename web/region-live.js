@@ -137,7 +137,8 @@ const regionLive = (() => {
       'icon-rotate':['get','bearing'],'icon-rotation-alignment':'map'},paint:{
       'icon-opacity':['coalesce',['get','opacity'],1]}},before);
     map.addLayer({id:'region-label',type:'symbol',source:id,minzoom:8,filter:visibleFilter('region-label'),layout:{
-      ...text,'symbol-sort-key':['case',['get','priority'],0,1],'text-field':['get','label'],...liveTrainLabelPlacement,'text-max-width':24,'text-padding':2
+      ...text,'symbol-sort-key':['case',['get','priority'],0,1],'text-field':['get','label'],
+      ...regionTrainLabelPlacement,'text-max-width':24,'text-padding':3
     },paint:{'text-color':routingDebug ? ['case',['==',['get','fallback'],true],'#c0009a','#17343a'] : '#17343a',
       'text-halo-color':'white','text-halo-width':1.6,'text-opacity':['coalesce',['get','opacity'],1]}},map.getLayer('selected-train-caption') ? 'selected-train-caption' : stationSymbols.nameLayers[0]);
     if (typeof themeControl !== 'undefined') themeControl.applyToMap(map);

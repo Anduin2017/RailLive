@@ -16,8 +16,31 @@ function isHexKid(id) {
 
 function parseMileageKm(raw) {
   if (raw == null || raw === '') return null;
-  const match = /(\d+(?:\.\d+)?)/.exec(String(raw));
+  // Strip thousands separators (e.g., GTFS "1,022km" -> 1022) before matching.
+  const match = /(\d+(?:\.\d+)?)/.exec(String(raw).replace(/,/g, ''));
   return match ? Number(match[1]) : null;
+}
+
+let cachedMapDecoder = null;
+
+function decodeMapPositionToWgs84(mapPos) {
+  if (!Array.isArray(mapPos) || mapPos.length < 2) return null;
+  const x = Number(mapPos[0]), y = Number(mapPos[1]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (typeof fromMapCoordinates === 'function') return fromMapCoordinates(x, y);
+  if (!cachedMapDecoder && typeof require === 'function') {
+    try {
+      const geo = require('./geo.js');
+      if (typeof geo?.fromMapCoordinates === 'function') cachedMapDecoder = geo.fromMapCoordinates;
+    } catch {}
+  }
+  return cachedMapDecoder ? cachedMapDecoder(x, y) : null;
+}
+
+function resolvePointCoords(pt) {
+  if (Number.isFinite(pt?.lon) && Number.isFinite(pt?.lat)) return [pt.lon, pt.lat];
+  const decoded = decodeMapPositionToWgs84(pt?.mapPosition);
+  return decoded && Number.isFinite(decoded[0]) && Number.isFinite(decoded[1]) ? decoded : [null, null];
 }
 
 function haversineKm(lon1, lat1, lon2, lat2) {
@@ -57,60 +80,82 @@ function chooseTimeStep(spanSec) {
   return {major: 7200, minor: 3600, showTenMin: false};
 }
 
-// Extract passenger timetable stations from line.points and resolve monotonic km positions.
-function extractLineStations(points) {
-  if (!Array.isArray(points) || !points.length) return [];
-  const seen = new Set();
-  const raw = [];
-  for (const pt of points) {
-    const sid = pt?.stationId;
-    if (!sid || isHexKid(sid) || seen.has(sid)) continue;
-    seen.add(sid);
-    raw.push({
-      id: sid,
-      name: pt.name || sid,
-      rawKm: parseMileageKm(pt.mileage),
-      section: pt.section || '',
-      lon: Number.isFinite(pt.lon) ? pt.lon : null,
-      lat: Number.isFinite(pt.lat) ? pt.lat : null
-    });
+function coordStepKm(a, b, fallbackKm) {
+  if (a.lon != null && a.lat != null && b.lon != null && b.lat != null) {
+    return Math.max(2, haversineKm(a.lon, a.lat, b.lon, b.lat) * 1.15);
   }
-  if (!raw.length) return [];
+  return fallbackKm;
+}
 
-  // Check if raw mileages are strictly increasing (non-resetting single section).
-  const kmValues = raw.map(s => s.rawKm);
-  let prevKnown = -Infinity;
-  let monotonic = true;
-  let knownCount = 0;
-  for (const v of kmValues) {
-    if (v != null) {
-      knownCount++;
-      if (v < prevKnown) monotonic = false;
-      prevKnown = v;
+// Find the longest non-decreasing anchor subsequence within a single mileage section.
+// Rejects isolated source typos (e.g., 沪昆高速线 芷江 1149 km between 1415 and 1503)
+// without discarding valid mileages on the rest of the line.
+function selectMonotonicAnchors(known) {
+  const m = known.length;
+  if (m < 2) return known.map(item => item.idx);
+  const dp = Array.from({length: m}, () => 1);
+  const prev = Array.from({length: m}, () => -1);
+  let bestEnd = 0;
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j < i; j++) {
+      if (known[j].val <= known[i].val && dp[j] + 1 > dp[i]) {
+        dp[i] = dp[j] + 1;
+        prev[i] = j;
+      }
     }
+    if (dp[i] > dp[bestEnd]) bestEnd = i;
+  }
+  // Require the monotonic backbone to explain at least 60% of known mileages.
+  if (dp[bestEnd] < Math.max(2, Math.ceil(m * 0.6))) return [];
+  const kept = [];
+  for (let cur = bestEnd; cur !== -1; cur = prev[cur]) kept.push(known[cur].idx);
+  kept.reverse();
+  return kept;
+}
+
+// Resolve monotonically increasing km coordinates for a single contiguous mileage section.
+function resolveSectionKms(slice) {
+  const n = slice.length;
+  const kms = Array.from({length: n}, () => 0);
+  const hasAnchor = Array.from({length: n}, () => false);
+  if (n <= 1) {
+    if (n === 1 && slice[0].rawKm != null) hasAnchor[0] = true;
+    return {kms, hasAnchor};
   }
 
-  const kms = Array.from({length: raw.length}, () => 0);
-  if (monotonic && knownCount >= 2) {
-    // Interpolate missing mileages between known anchors.
-    const anchors = [];
-    for (let i = 0; i < raw.length; i++) {
-      if (kmValues[i] != null) anchors.push(i);
+  // Gather known mileages and detect strictly/predominantly decreasing chains (e.g., 沈大线, 黔桂线).
+  const rawKnown = [];
+  for (let i = 0; i < n; i++) {
+    if (slice[i].rawKm != null) rawKnown.push({idx: i, val: slice[i].rawKm});
+  }
+  let incPairs = 0, decPairs = 0;
+  for (let i = 1; i < rawKnown.length; i++) {
+    if (rawKnown[i].val > rawKnown[i - 1].val) incPairs++;
+    else if (rawKnown[i].val < rawKnown[i - 1].val) decPairs++;
+  }
+  let normalized = rawKnown;
+  if (decPairs > incPairs && rawKnown.length >= 2) {
+    const maxVal = Math.max(...rawKnown.map(item => item.val));
+    normalized = rawKnown.map(item => ({idx: item.idx, val: maxVal - item.val}));
+  }
+
+  const anchors = selectMonotonicAnchors(normalized);
+  if (anchors.length >= 2) {
+    const valByIdx = new Map(normalized.map(item => [item.idx, item.val]));
+    const baseKm = valByIdx.get(anchors[0]);
+    for (const a of anchors) {
+      kms[a] = valByIdx.get(a) - baseKm;
+      hasAnchor[a] = true;
     }
-    const baseKm = kmValues[anchors[0]];
-    for (const a of anchors) kms[a] = kmValues[a] - baseKm;
-    // Before first anchor
+    // Extrapolate stations before the first anchor using real coordinates.
     for (let i = anchors[0] - 1; i >= 0; i--) {
-      const step = (raw[i].lon != null && raw[i + 1].lon != null)
-        ? Math.max(2, haversineKm(raw[i].lon, raw[i].lat, raw[i + 1].lon, raw[i + 1].lat) * 1.15)
-        : 12;
-      kms[i] = kms[i + 1] - step;
+      kms[i] = kms[i + 1] - coordStepKm(slice[i], slice[i + 1], 12);
     }
     if (kms[0] < 0) {
       const shift = -kms[0];
-      for (let i = 0; i < kms.length; i++) kms[i] += shift;
+      for (let i = 0; i < n; i++) kms[i] += shift;
     }
-    // Between anchors
+    // Interpolate missing or outlier stations proportionally between anchors.
     for (let k = 0; k < anchors.length - 1; k++) {
       const a = anchors[k], b = anchors[k + 1];
       if (b - a <= 1) continue;
@@ -118,8 +163,8 @@ function extractLineStations(points) {
       const weights = [];
       let totalW = 0;
       for (let i = a; i < b; i++) {
-        const w = (raw[i].lon != null && raw[i + 1].lon != null)
-          ? Math.max(0.5, haversineKm(raw[i].lon, raw[i].lat, raw[i + 1].lon, raw[i + 1].lat))
+        const w = (slice[i].lon != null && slice[i + 1].lon != null)
+          ? Math.max(0.5, haversineKm(slice[i].lon, slice[i].lat, slice[i + 1].lon, slice[i + 1].lat))
           : 1;
         weights.push(w);
         totalW += w;
@@ -130,30 +175,69 @@ function extractLineStations(points) {
         kms[i] = kms[a] + (spanKm * acc) / totalW;
       }
     }
-    // After last anchor
-    for (let i = anchors[anchors.length - 1] + 1; i < raw.length; i++) {
-      const step = (raw[i - 1].lon != null && raw[i].lon != null)
-        ? Math.max(2, haversineKm(raw[i - 1].lon, raw[i - 1].lat, raw[i].lon, raw[i].lat) * 1.15)
-        : 12;
-      kms[i] = kms[i - 1] + step;
+    // Extrapolate stations after the last anchor using real coordinates.
+    for (let i = anchors[anchors.length - 1] + 1; i < n; i++) {
+      kms[i] = kms[i - 1] + coordStepKm(slice[i - 1], slice[i], 12);
     }
   } else {
-    // Accumulate Haversine * 1.15 (or 15 km step if coordinates unavailable).
-    for (let i = 1; i < raw.length; i++) {
-      const prev = raw[i - 1], cur = raw[i];
-      let step = (prev.lon != null && cur.lon != null)
-        ? Math.max(2, haversineKm(prev.lon, prev.lat, cur.lon, cur.lat) * 1.15)
-        : 15;
-      if (monotonic && kmValues[i] != null && kmValues[i - 1] != null && kmValues[i] > kmValues[i - 1]) {
-        step = kmValues[i] - kmValues[i - 1];
-      }
-      kms[i] = kms[i - 1] + step;
+    // No reliable mileage table: accumulate coordinate Haversine * 1.15 (fallback 15 km only if coords absent).
+    for (let i = 1; i < n; i++) {
+      kms[i] = kms[i - 1] + coordStepKm(slice[i - 1], slice[i], 15);
     }
   }
 
-  // Ensure strictly non-decreasing & non-zero total span if >= 2 stations.
-  for (let i = 1; i < kms.length; i++) {
+  for (let i = 1; i < n; i++) {
     if (kms[i] < kms[i - 1]) kms[i] = kms[i - 1];
+  }
+  return {kms, hasAnchor};
+}
+
+// Extract passenger timetable stations from line.points and resolve monotonic km positions.
+function extractLineStations(points) {
+  if (!Array.isArray(points) || !points.length) return [];
+  const seen = new Set();
+  const raw = [];
+  for (const pt of points) {
+    const sid = pt?.stationId;
+    if (!sid || isHexKid(sid) || seen.has(sid)) continue;
+    seen.add(sid);
+    const [lon, lat] = resolvePointCoords(pt);
+    raw.push({
+      id: sid,
+      name: pt.name || sid,
+      rawKm: parseMileageKm(pt.mileage),
+      section: pt.section || '',
+      lon,
+      lat
+    });
+  }
+  if (!raw.length) return [];
+
+  // Split into contiguous section runs whenever pt.section changes (e.g., 京哈高速线 京沈段 -> 沈哈段
+  // where mileage resets to 0 km at the section boundary).
+  const ranges = [];
+  let start = 0;
+  for (let i = 1; i < raw.length; i++) {
+    if (raw[i].section !== raw[i - 1].section) {
+      ranges.push([start, i]);
+      start = i;
+    }
+  }
+  ranges.push([start, raw.length]);
+
+  const kms = Array.from({length: raw.length}, () => 0);
+  const hasAnchor = Array.from({length: raw.length}, () => false);
+  let offsetKm = 0;
+  for (let r = 0; r < ranges.length; r++) {
+    const [a, b] = ranges[r];
+    if (r > 0) {
+      offsetKm = kms[a - 1] + coordStepKm(raw[a - 1], raw[a], 10);
+    }
+    const resolved = resolveSectionKms(raw.slice(a, b));
+    for (let i = a; i < b; i++) {
+      kms[i] = offsetKm + resolved.kms[i - a];
+      hasAnchor[i] = resolved.hasAnchor[i - a];
+    }
   }
 
   return raw.map((s, idx) => ({
@@ -161,7 +245,7 @@ function extractLineStations(points) {
     id: s.id,
     name: s.name,
     km: Math.round(kms[idx] * 10) / 10,
-    hasMileage: s.rawKm != null && monotonic,
+    hasMileage: hasAnchor[idx],
     lon: s.lon,
     lat: s.lat
   }));

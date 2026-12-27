@@ -248,6 +248,66 @@ console.log('OK');
         )
         self.assertEqual(proc.stdout.strip(), 'OK')
 
+    def test_extract_line_stations_handles_commas_map_positions_sections_descending_and_outliers(self):
+        node_code = r"""
+const assert = require('node:assert/strict');
+const diag = require(process.argv[1]);
+
+// 1. Comma-formatted mileages (e.g., GTFS "1,022km", "1,665km") must not parse as 1 km.
+assert.equal(diag.parseMileageKm('1,022km'), 1022);
+assert.equal(diag.parseMileageKm('1,665.5 km'), 1665.5);
+
+// 2. mapPosition-only CNRAIL line without lon/lat or mileage uses decoded coordinates, not fake 15 km/station.
+const xulian = diag.extractLineStations([
+  {name: '徐州东', stationId: 'UUH', mapPosition: [114.056, 35.796]},
+  {name: '邳州东', stationId: 'PIU', mapPosition: [114.775, 35.853]},
+  {name: '新沂南', stationId: 'XYU', mapPosition: [115.098, 35.858]},
+  {name: '东海县', stationId: 'DQH', mapPosition: [115.542, 36.048]},
+  {name: '连云港', stationId: 'UIH', mapPosition: [115.943, 36.141]},
+]);
+assert.ok(xulian.at(-1).km > 170 && xulian.at(-1).km < 230, `expected ~204 km, got ${xulian.at(-1).km}`);
+
+// 3. Multi-section mileage reset (京哈高速线: 京沈段 0..696 -> 沈哈段 0..545).
+const jingha = diag.extractLineStations([
+  {name: '北京朝阳', stationId: 'IFP', section: '京沈段', mileage: '0 km', mapPosition: [113.245, 41.538]},
+  {name: '沈阳', stationId: 'SYT', section: '京沈段', mileage: '696 km', mapPosition: [120.241, 43.409]},
+  {name: '沈阳北', stationId: 'SBT', section: '沈哈段', mileage: '0 km', mapPosition: [120.284, 43.434]},
+  {name: '哈尔滨', stationId: 'HBB', section: '沈哈段', mileage: '545 km', mapPosition: [123.531, 47.426]},
+]);
+assert.equal(jingha[1].km, 696);
+assert.ok(jingha[2].km > 698 && jingha[2].km < 710, `expected ~701 km at Shenyang North, got ${jingha[2].km}`);
+assert.ok(jingha[3].km > 1240 && jingha[3].km < 1260, `expected ~1246 km at Harbin, got ${jingha[3].km}`);
+
+// 4. Strictly decreasing mileages (沈大线: 400 -> 381 -> 160 -> 0).
+const shenda = diag.extractLineStations([
+  {name: '沈阳北', stationId: 'SBT', mileage: '400 km', mapPosition: [120.284, 43.434]},
+  {name: '苏家屯', stationId: 'SXT', mileage: '381 km', mapPosition: [120.201, 43.275]},
+  {name: '大石桥', stationId: 'DQT', mileage: '240 km', mapPosition: [119.341, 42.247]},
+  {name: '大连', stationId: 'DLT', mileage: '0 km', mapPosition: [118.453, 40.504]},
+]);
+assert.deepEqual(shenda.map(s => s.km), [0, 19, 160, 400]);
+
+// 5. Isolated single-station typo (沪昆高速线 芷江 1149 km between 怀化南 1415 and 新晃西 1503).
+const hukun = diag.extractLineStations([
+  {name: '上海虹桥', stationId: 'AOH', mileage: '0 km', mapPosition: [118.138, 32.686]},
+  {name: '怀化南', stationId: 'KAQ', mileage: '1415 km', mapPosition: [106.627, 28.962]},
+  {name: '芷江', stationId: 'ZPQ', mileage: '1149 km', mapPosition: [106.289, 28.904]},
+  {name: '新晃西', stationId: 'EWQ', mileage: '1503 km', mapPosition: [105.774, 28.808]},
+  {name: '昆明南', stationId: 'KOM', mileage: '2252 km', mapPosition: [99.387, 26.287]},
+]);
+assert.equal(hukun[1].km, 1415);
+assert.ok(hukun[2].km > 1425 && hukun[2].km < 1490, `outlier Zhijiang should interpolate cleanly, got ${hukun[2].km}`);
+assert.equal(hukun[3].km, 1503);
+assert.equal(hukun[4].km, 2252);
+
+process.stdout.write('OK\n');
+"""
+        proc = subprocess.run(
+            ['node', '-e', node_code, str(ROOT / 'web/line-diagram-core.js')],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(proc.stdout.strip(), 'OK')
+
 
 if __name__ == '__main__':
     unittest.main()
