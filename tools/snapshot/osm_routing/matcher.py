@@ -56,6 +56,21 @@ def _trim_edge(coords: List[Tuple[float, float]], pt: Tuple[float, float], keep_
 
 ENDPOINT_ALONG_WEIGHT = 4.0
 ENDPOINT_CROSS_WEIGHT = 1.2
+NON_PLATFORM_STOP_PENALTY = 150.0
+
+
+def _apply_platform_preference(
+    ctx: '_CorridorContext',
+    cands: List[Tuple[float, float, float, int]],
+) -> List[Tuple[float, float, float, int]]:
+    """Symmetrically prefer passenger platform tracks at stopping endpoints when available."""
+    edges = ctx.graph.edges
+    if not any(edges[eid].is_platform and ctx.tier_rank(eid) <= 1 for _, _, _, eid in cands):
+        return cands
+    return [
+        (pen + (0.0 if edges[eid].is_platform else NON_PLATFORM_STOP_PENALTY), d, frac, eid)
+        for pen, d, frac, eid in cands
+    ]
 
 
 def _project_point_on_edge(
@@ -349,6 +364,13 @@ class _CorridorContext:
 
         dbl_ratio = dbl_len / max(1.0, tot_edge_len)
         directed = dbl_ratio >= 0.45
+        head_seq: List[int] = []
+        head_acc = 0.0
+        for eid in seq:
+            head_seq.append(eid)
+            head_acc += self.graph.edges[eid].length_m
+            if head_acc >= 3500.0 and len(head_seq) >= 2:
+                break
         return {
             'ok': True,
             'coords': [(round(x, 6), round(y, 6)) for x, y in out_coords],
@@ -365,6 +387,12 @@ class _CorridorContext:
             'rNearHsrM': r_near_hsr_m,
             'hsrNearRM': hsr_near_r_m,
             'hairpinPruned': self.hairpin_pruned,
+            'startEid': seq[0],
+            'endEid': seq[-1],
+            'startIsPlatform': self.graph.edges[seq[0]].is_platform,
+            'endIsPlatform': self.graph.edges[seq[-1]].is_platform,
+            'headSeq': head_seq,
+            'endPt': self.end_pt,
         }
 
 
@@ -394,8 +422,10 @@ def _run_pass1(ctx: _CorridorContext) -> dict:
     if not raw_starts or not raw_goals:
         return {'ok': False, 'reason': 'no_endpoints'}
 
-    raw_starts.sort(key=lambda item: (ctx.tier_rank(item[3]), item[0]))
-    raw_goals.sort(key=lambda item: (ctx.tier_rank(item[3]), item[0]))
+    raw_starts = _apply_platform_preference(ctx, raw_starts)
+    raw_goals = _apply_platform_preference(ctx, raw_goals)
+    raw_starts.sort(key=lambda item: (0 if edges[item[3]].is_platform and ctx.tier_rank(item[3]) <= 1 else ctx.tier_rank(item[3]), item[0]))
+    raw_goals.sort(key=lambda item: (0 if edges[item[3]].is_platform and ctx.tier_rank(item[3]) <= 1 else ctx.tier_rank(item[3]), item[0]))
     start_cands = raw_starts[:96]
     goal_cands = {eid: (pen, frac) for pen, _, frac, eid in raw_goals[:120]}
     start_cand_map = {eid: (pen, frac) for pen, _, frac, eid in start_cands}
@@ -442,6 +472,19 @@ def _run_pass1(ctx: _CorridorContext) -> dict:
     best_cost: Dict[int, float] = {}
     parent: Dict[int, Optional[int]] = {}
     heap: List[Tuple[float, float, int]] = []
+    goal_best = 1e18
+    goal_eid = None
+
+    def _try_goal(eid: int, c_val: float, ec_cost: float) -> None:
+        nonlocal goal_best, goal_eid
+        gc = goal_cands.get(eid)
+        if gc is None:
+            return
+        gpen, gfrac = gc
+        tot = c_val - ec_cost * (1.0 - gfrac) + gpen
+        if tot < goal_best:
+            goal_best, goal_eid = tot, eid
+
     for pen, _, frac, eid in start_cands:
         ec = cached_edge_cost(eid)
         if ec is None:
@@ -450,12 +493,11 @@ def _run_pass1(ctx: _CorridorContext) -> dict:
         if init_c < best_cost.get(eid, 1e18):
             best_cost[eid] = init_c
             parent[eid] = None
+            _try_goal(eid, init_c, ec[0])
             ee = edges[eid]
             h = 0.92 * dist_m(ee.coords[-1][0], ee.coords[-1][1], ctx.end_pt[0], ctx.end_pt[1])
             heapq.heappush(heap, (init_c + h, init_c, eid))
 
-    goal_best = 1e18
-    goal_eid = None
     visited = 0
     max_visits = min(150000, max(12000, int(ctx.gtfs_len * 0.12)))
     while heap and visited < max_visits:
@@ -465,13 +507,6 @@ def _run_pass1(ctx: _CorridorContext) -> dict:
         if f > goal_best:
             break
         visited += 1
-        if eid in goal_cands:
-            gpen, gfrac = goal_cands[eid]
-            ec = cached_edge_cost(eid)
-            tail_save = (ec[0] * (1.0 - gfrac)) if ec else 0.0
-            tot = c - tail_save + gpen
-            if tot < goal_best:
-                goal_best, goal_eid = tot, eid
         for nxt_id, turn_pen in ctx.graph.turn_adj[eid]:
             nec = cached_edge_cost(nxt_id)
             if nec is None:
@@ -480,6 +515,7 @@ def _run_pass1(ctx: _CorridorContext) -> dict:
             if nc < best_cost.get(nxt_id, 1e18):
                 best_cost[nxt_id] = nc
                 parent[nxt_id] = eid
+                _try_goal(nxt_id, nc, nec[0])
                 ne = edges[nxt_id]
                 h = 0.92 * dist_m(ne.coords[-1][0], ne.coords[-1][1], ctx.end_pt[0], ctx.end_pt[1])
                 if nc + h < goal_best:
@@ -529,13 +565,15 @@ def _run_pass2_pure(
     if not raw_starts or not raw_goals:
         return {'ok': False, 'reason': 'no_pure_endpoints'}
 
+    raw_starts = _apply_platform_preference(ctx, raw_starts)
+    raw_goals = _apply_platform_preference(ctx, raw_goals)
     raw_starts.sort(key=lambda item: (
-        ctx.tier_rank(item[3]),
+        0 if edges[item[3]].is_platform and ctx.tier_rank(item[3]) <= 1 else ctx.tier_rank(item[3]),
         0 if angle_diff(edges[item[3]].out_bearing, ctx.start_brg) <= 95.0 else 1,
         item[0],
     ))
     raw_goals.sort(key=lambda item: (
-        ctx.tier_rank(item[3]),
+        0 if edges[item[3]].is_platform and ctx.tier_rank(item[3]) <= 1 else ctx.tier_rank(item[3]),
         0 if angle_diff(edges[item[3]].in_bearing, ctx.end_brg) <= 95.0 else 1,
         item[0],
     ))
@@ -573,6 +611,20 @@ def _run_pass2_pure(
         edge_w_cache[eid] = w
         return w
 
+    goal_best = 1e18
+    goal_eid = None
+
+    def _try_pure_goal(eid: int, c_val: float, w_val: float) -> None:
+        nonlocal goal_best, goal_eid
+        gc = goal_cands.get(eid)
+        if gc is None:
+            return
+        gpen, gfrac = gc
+        g_rev_pen = 600.0 if (relax_bearings and angle_diff(edges[eid].in_bearing, ctx.end_brg) > 95.0) else 0.0
+        tot = c_val - w_val * (1.0 - gfrac) + gpen + g_rev_pen
+        if tot < goal_best:
+            goal_best, goal_eid = tot, eid
+
     for pen, _, frac, eid in start_cands:
         w = pure_edge_cost(eid)
         ee = edges[eid]
@@ -581,11 +633,10 @@ def _run_pass2_pure(
         if init_c < best_cost.get(eid, 1e18):
             best_cost[eid] = init_c
             parent[eid] = None
+            _try_pure_goal(eid, init_c, w)
             h = 0.92 * dist_m(ee.coords[-1][0], ee.coords[-1][1], ctx.end_pt[0], ctx.end_pt[1])
             heapq.heappush(heap, (init_c + h, init_c, eid))
 
-    goal_best = 1e18
-    goal_eid = None
     visited = 0
     max_visits = min(100000, max(12000, int(ctx.gtfs_len * 0.10)))
     while heap and visited < max_visits:
@@ -595,23 +646,18 @@ def _run_pass2_pure(
         if f > goal_best or f > cost_cap:
             break
         visited += 1
-        if eid in goal_cands:
-            gpen, gfrac = goal_cands[eid]
-            tail_save = pure_edge_cost(eid) * (1.0 - gfrac)
-            g_rev_pen = 600.0 if (relax_bearings and angle_diff(edges[eid].in_bearing, ctx.end_brg) > 95.0) else 0.0
-            tot = c - tail_save + gpen + g_rev_pen
-            if tot < goal_best:
-                goal_best, goal_eid = tot, eid
         for nxt_id, turn_pen in ctx.graph.turn_adj[eid]:
             ne = edges[nxt_id]
             if not edge_allowed(ne):
                 continue
-            nc = c + turn_pen + pure_edge_cost(nxt_id)
+            nw = pure_edge_cost(nxt_id)
+            nc = c + turn_pen + nw
             if nc > cost_cap:
                 continue
             if nc < best_cost.get(nxt_id, 1e18):
                 best_cost[nxt_id] = nc
                 parent[nxt_id] = eid
+                _try_pure_goal(nxt_id, nc, nw)
                 h = 0.92 * dist_m(ne.coords[-1][0], ne.coords[-1][1], ctx.end_pt[0], ctx.end_pt[1])
                 if nc + h < goal_best and nc + h <= cost_cap:
                     heapq.heappush(heap, (nc + h, nc, nxt_id))
@@ -769,6 +815,12 @@ def _try_rescue_split(
         'mixedHsrM': left_r.get('mixedHsrM', 0.0) + right_r.get('mixedHsrM', 0.0),
         'rNearHsrM': left_r.get('rNearHsrM', 0.0) + right_r.get('rNearHsrM', 0.0),
         'hsrNearRM': left_r.get('hsrNearRM', 0.0) + right_r.get('hsrNearRM', 0.0),
+        'startEid': left_r.get('startEid'),
+        'endEid': right_r.get('endEid'),
+        'startIsPlatform': left_r.get('startIsPlatform', False),
+        'endIsPlatform': right_r.get('endIsPlatform', False),
+        'headSeq': left_r.get('headSeq', []),
+        'endPt': right_r.get('endPt'),
     }
 
 

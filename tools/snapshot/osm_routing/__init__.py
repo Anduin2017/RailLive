@@ -40,6 +40,7 @@ from .geometry import (
 )
 from .graph import DirEdge, OsmRailGraph
 from .matcher import match_corridor
+from .station_splice import splice_station_departure
 from .pipeline import (
     build,
     compute_cache_key,
@@ -95,6 +96,7 @@ __all__ = [
     'resolve_osm_archive',
     'sanitize_way_zfolds',
     'simplify_dp_m',
+    'splice_station_departure',
     'split_span_into_chunks',
     'strip_endpoint_hooks',
     'unpack_blob',

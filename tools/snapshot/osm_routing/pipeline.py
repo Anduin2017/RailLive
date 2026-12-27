@@ -40,6 +40,7 @@ from .geometry import (
     unpack_track_arrays,
 )
 from .graph import OsmRailGraph
+from .station_splice import end_chord_bearing, splice_station_departure
 
 _SCHEMA_SQL = """
     CREATE TABLE meta(signature TEXT, cache_key TEXT, enabled INTEGER);
@@ -510,14 +511,21 @@ def _solve_unique_chunks(graph: OsmRailGraph, unique_chunks: dict, workers: int)
 class _RouteAssembler:
     """Assemble stop-anchored reparameterized trajectories with true denominator accounting."""
 
-    def __init__(self, chunk_results: Dict[Tuple, dict]):
+    def __init__(self, chunk_results: Dict[Tuple, dict], graph: Optional[OsmRailGraph] = None):
         self.chunk_results = chunk_results
+        self.graph = graph
+        self.splice_cache: Dict[Tuple, Optional[List[Tuple[float, float]]]] = {}
         self.chunk_ok = 0
         self.chunk_fail_reasons: collections.Counter = collections.Counter()
         self.pass2_hsr_fixes = 0
         self.pass2_conv_fixes = 0
         self.relaxed_bearing_fixes = 0
         self.rescue_split_fixes = 0
+        self.station_seams_total = 0
+        self.same_platform_seams = 0
+        self.throat_splices_applied = 0
+        self.platform_arrivals = 0
+        self.platform_departures = 0
         self.total_km = 0.0
         self.osm_km = 0.0
         self.directed_km = 0.0
@@ -537,6 +545,9 @@ class _RouteAssembler:
         leg_bounds: Dict[int, List[int]] = {}
         cursor = 0
         shape_osm_m = shape_dir_m = shape_tot_m = 0.0
+        prev_ok_end_eid: Optional[int] = None
+        prev_ok_end_brg: Optional[float] = None
+        prev_ok_end_d: Optional[float] = None
 
         def append_segment(seg_ds, seg_coords, seg_spans, leg_idx):
             if not seg_coords:
@@ -576,6 +587,7 @@ class _RouteAssembler:
                 self.total_km += gap_m / 1000.0
                 self.fallback_km += gap_m / 1000.0
                 append_segment(gap_ds, gap_coords, [(0, len(gap_coords) - 1, gap_ds[0], gap_ds[-1], 0)], None)
+                prev_ok_end_eid = prev_ok_end_brg = prev_ok_end_d = None
             for ca, cb, ckey in chunk_refs:
                 c_orig_coords = coords[ca:cb + 1]
                 c_orig_ds = ds[ca:cb + 1]
@@ -594,6 +606,10 @@ class _RouteAssembler:
                         self.relaxed_bearing_fixes += 1
                     if res.get('rescueSplit'):
                         self.rescue_split_fixes += 1
+                    if res.get('endIsPlatform'):
+                        self.platform_arrivals += 1
+                    if res.get('startIsPlatform'):
+                        self.platform_departures += 1
                     flg = res['flags']
                     shape_osm_m += c_len_m
                     self.osm_km += c_len_m / 1000.0
@@ -606,15 +622,41 @@ class _RouteAssembler:
                         self.hsr_on_conv_near_hsr_km += res.get('rNearHsrM', 0.0) / 1000.0
                     elif tier == 'conv':
                         self.conv_on_hsr_near_conv_km += res.get('hsrNearRM', 0.0) / 1000.0
+                    matched_coords = res['coords']
+                    if (
+                        out_coords
+                        and prev_ok_end_d is not None
+                        and abs(c_orig_ds[0] - prev_ok_end_d) < 0.05
+                    ):
+                        self.station_seams_total += 1
+                        prev_pt = out_coords[-1]
+                        seam_gap = dist_m(prev_pt[0], prev_pt[1], matched_coords[0][0], matched_coords[0][1])
+                        if seam_gap <= 1.5:
+                            self.same_platform_seams += 1
+                        elif self.graph is not None and prev_ok_end_eid is not None and prev_ok_end_brg is not None and c_len_m >= 1000.0:
+                            skey = (prev_ok_end_eid, round(prev_pt[0], 6), round(prev_pt[1], 6), ckey)
+                            if skey not in self.splice_cache:
+                                self.splice_cache[skey] = splice_station_departure(
+                                    self.graph, prev_ok_end_eid, prev_pt, prev_ok_end_brg, res, tier, stop_coords,
+                                )
+                            spliced = self.splice_cache[skey]
+                            if spliced is not None:
+                                matched_coords = spliced
+                                self.throat_splices_applied += 1
+                                self.same_platform_seams += 1
                     seg_ds, seg_coords, seg_spans = reparameterize_chunk_with_stops(
-                        res['coords'], c_orig_ds, c_orig_coords, stop_coords, flg
+                        matched_coords, c_orig_ds, c_orig_coords, stop_coords, flg
                     )
+                    prev_ok_end_eid = res.get('endEid')
+                    prev_ok_end_brg = end_chord_bearing(seg_coords) if len(seg_coords) >= 2 else None
+                    prev_ok_end_d = c_orig_ds[-1]
                 else:
                     self.chunk_fail_reasons[res['reason']] += 1
                     self.fallback_km += c_len_m / 1000.0
                     seg_coords = [(round(x, 6), round(y, 6)) for x, y in c_orig_coords]
                     seg_ds = list(c_orig_ds)
                     seg_spans = [(0, len(seg_coords) - 1, seg_ds[0], seg_ds[-1], 0)]
+                    prev_ok_end_eid = prev_ok_end_brg = prev_ok_end_d = None
                 append_segment(seg_ds, seg_coords, seg_spans, leg_idx)
             cursor = g_b
 
@@ -720,7 +762,7 @@ def build(
     chunk_results, match_seconds = _solve_unique_chunks(graph, unique_chunks, workers)
 
     t_write = time.monotonic()
-    assembler = _RouteAssembler(chunk_results)
+    assembler = _RouteAssembler(chunk_results, graph=graph)
     tmp = output_path.with_suffix('.building')
     tmp.unlink(missing_ok=True)
     with closing(sqlite3.connect(tmp)) as out:
@@ -771,6 +813,12 @@ def build(
             'pass2ConvFixes': assembler.pass2_conv_fixes,
             'relaxedBearingFixes': assembler.relaxed_bearing_fixes,
             'rescueSplitFixes': assembler.rescue_split_fixes,
+            'stationSeamsTotal': assembler.station_seams_total,
+            'samePlatformSeams': assembler.same_platform_seams,
+            'samePlatformPct': round(100.0 * assembler.same_platform_seams / max(1, assembler.station_seams_total), 2),
+            'throatSplicesApplied': assembler.throat_splices_applied,
+            'platformArrivalPct': round(100.0 * assembler.platform_arrivals / max(1, assembler.chunk_ok), 2),
+            'platformDeparturePct': round(100.0 * assembler.platform_departures / max(1, assembler.chunk_ok), 2),
             'fallbackReasons': dict(assembler.chunk_fail_reasons.most_common()),
             'reversalSplits': reversal_splits,
             'totalKm': round(assembler.total_km, 1),

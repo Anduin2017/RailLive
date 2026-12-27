@@ -27,8 +27,13 @@ def _encode_microdeg(pts):
 
 def _write_archive(path: Path, lines):
     with lzma.open(path, 'wt', encoding='utf-8') as f:
-        for layer, props, pts in lines:
-            f.write(json.dumps([layer, 0, 1, props, _encode_microdeg(pts)]) + '\n')
+        for item in lines:
+            if len(item) == 3:
+                layer, props, pts = item
+                is_poly = 0
+            else:
+                layer, is_poly, props, pts = item
+            f.write(json.dumps([layer, is_poly, 1, props, _encode_microdeg(pts)]) + '\n')
 
 
 class OsmRoutingModularUnitTest(unittest.TestCase):
@@ -127,6 +132,99 @@ class OsmRoutingModularUnitTest(unittest.TestCase):
             for s in range(0, 301, 25)
         ]
         self.assertEqual(geometry.sanitize_way_zfolds(curve), curve)
+
+    def test_platform_clearance_distinguishes_siding_from_center_mainline_and_splices_departure(self):
+        with TemporaryDirectory() as tmp:
+            arc = Path(tmp) / 'station_platform.ndjson.xz'
+            lat = 31.33
+            m_lon = 111320.0 * math.cos(math.radians(lat))
+            m_lat = 111320.0
+            def p(xm, ym):
+                return (120.60 + xm / m_lon, lat + ym / m_lat)
+
+            # Standard 2-platform 4-track Chinese HSR station centered at x=2000m:
+            # Westbound/north main at y=+2.5m, Eastbound/south main at y=-2.5m (8.5m from platforms!)
+            # Platform 1 siding at y=+8.5m (2.5m from North platform polygon at y=+11..+19m)
+            # Platform 2 siding at y=-8.5m (2.5m from South platform polygon at y=-11..-19m)
+            main_n = [p(0, 2.5), p(1500, 2.5), p(2500, 2.5), p(4000, 2.5)]
+            main_s = [p(0, -2.5), p(1500, -2.5), p(2500, -2.5), p(4000, -2.5)]
+            # Turnouts at x=1500m and x=2500m (gentle ~1.2 deg frog onto +/-8.5m platform sidings).
+            # Deliberately omit any interior vertex along x=1750..2250m to mirror straight real HSR
+            # OSM tracks whose vertices sit only at throat switches outside the 440m platform polygon.
+            plat_n = [p(1500, 2.5), p(1750, 8.5), p(2250, 8.5), p(2500, 2.5)]
+            plat_s = [p(1500, -2.5), p(1750, -8.5), p(2250, -8.5), p(2500, -2.5)]
+            plat_poly_n = [p(1780, 11.0), p(2220, 11.0), p(2220, 19.0), p(1780, 19.0), p(1780, 11.0)]
+            plat_poly_s = [p(1780, -11.0), p(2220, -11.0), p(2220, -19.0), p(1780, -19.0), p(1780, -11.0)]
+
+            _write_archive(arc, [
+                ('rail', 0, {'type': 'HSR', 'service': 'main', 'speed': 350}, main_n),
+                ('rail', 0, {'type': 'HSR', 'service': 'main', 'speed': 350}, main_s),
+                ('rail', 0, {'type': 'YARD', 'service': 'siding', 'speed': 80}, plat_n),
+                ('rail', 0, {'type': 'YARD', 'service': 'siding', 'speed': 80}, plat_s),
+                ('platform', 1, {}, plat_poly_n),
+                ('platform', 1, {}, plat_poly_s),
+            ])
+            g = graph.OsmRailGraph(arc)
+
+            # Verify polygon clearance tags ONLY the platform sidings (d=2.5m), NOT center mainlines (d=8.5m)!
+            main_center_edges = [
+                e for e in g.edges
+                if e.rail_type == 'HSR' and 1800 <= ((e.coords[0][0] + e.coords[-1][0]) * 0.5 - 120.60) * m_lon <= 2200
+            ]
+            siding_edges = [e for e in g.edges if e.rail_type == 'YARD']
+            self.assertTrue(main_center_edges and all(not e.is_platform for e in main_center_edges))
+            self.assertTrue(siding_edges and all(e.is_platform for e in siding_edges))
+
+            # Stopping train eastbound: leg 1 (0 -> 2000m) and leg 2 (2000m -> 4000m).
+            # Even when the GTFS reference runs dead-center along y=0, stopping endpoints MUST choose
+            # the passenger platform track (is_platform=True), NOT the platformless center mainline!
+            leg1_ref = [p(0, 0), p(1000, 0), p(2000, 0)]
+            leg2_ref = [p(2000, 0), p(3000, 0), p(4000, 0)]
+            res1 = g.match_corridor(leg1_ref, train_class='hsr_strict', stop_coords=[p(2000, 0)])
+            res2 = g.match_corridor(leg2_ref, train_class='hsr_strict', stop_coords=[p(2000, 0)])
+            self.assertTrue(res1['ok'] and res2['ok'], (res1, res2))
+            self.assertTrue(res1['endIsPlatform'], 'Arrival must stop at a passenger platform siding')
+            self.assertTrue(res2['startIsPlatform'], 'Departure must start from a passenger platform siding')
+
+            # Also verify non-stop pass-through (0 -> 4000m) stays on the 0.94x center HSR mainline!
+            nonstop_ref = [p(0, 0), p(2000, 0), p(4000, 0)]
+            res_ns = g.match_corridor(nonstop_ref, train_class='hsr_strict')
+            self.assertTrue(res_ns['ok'], res_ns)
+            all_y = [abs((pt[1] - lat) * m_lat) for pt in res_ns['coords']]
+            self.assertTrue(all_y and max(all_y) < 4.0, f'Non-stop train should stay on center mainline, got y={all_y}')
+
+            # Verify local throat splice: force arrival onto south platform siding while forcing
+            # outgoing res_main onto north/center mainline -> splice must seamlessly exit south siding!
+            south_east_eid = next(
+                e.eid for e in g.edges
+                if e.rail_type == 'YARD' and e.mid_lat < lat and 60 <= e.out_bearing <= 120
+            )
+            fake_main_next = dict(res_ns)
+            # Slice res_ns from x=2000m onward as an independent mainline departure
+            main_east_mid = next(
+                e.eid for e in g.edges
+                if e.rail_type == 'HSR' and e.mid_lat < lat
+                and 1800 <= ((e.coords[0][0] + e.coords[-1][0]) * 0.5 - 120.60) * m_lon <= 2200
+                and 60 <= e.out_bearing <= 120
+            )
+            main_east_tail = next(
+                e.eid for e in g.edges
+                if e.rail_type == 'HSR' and e.mid_lat < lat
+                and ((e.coords[0][0] + e.coords[-1][0]) * 0.5 - 120.60) * m_lon > 2600
+                and 60 <= e.out_bearing <= 120
+            )
+            fake_main_next = {
+                'ok': True,
+                'coords': [p(2000, -2.5), p(2500, -2.5), p(4000, -2.5)],
+                'headSeq': [main_east_mid, main_east_tail],
+                'endEid': main_east_tail,
+            }
+            spliced = ort.splice_station_departure(
+                g, south_east_eid, p(2000, -8.5), 90.0, fake_main_next, 'hsr_strict', [p(2000, 0)],
+            )
+            self.assertIsNotNone(spliced, 'Local station-throat splice must bridge south platform onto eastbound mainline')
+            self.assertLess(geometry.dist_m(spliced[0][0], spliced[0][1], *p(2000, -8.5)), 0.5)
+            self.assertLess(geometry.dist_m(spliced[-1][0], spliced[-1][1], *p(4000, -2.5)), 0.5)
 
 
 if __name__ == '__main__':
