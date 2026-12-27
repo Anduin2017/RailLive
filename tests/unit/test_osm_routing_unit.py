@@ -312,6 +312,84 @@ class OsmRoutingModularUnitTest(unittest.TestCase):
             self.assertEqual(ospans[0][1], v_stop)
             self.assertEqual(ospans[1][0], v_stop)
 
+    def test_unified_seam_stitcher_bridges_cross_yard_display_to_shape(self):
+        """Bidirectional throat stitcher must unify cross-yard display->shape seams to 0.0 m."""
+        import sqlite3
+        lat = 31.97
+        m_lat = 111320.0
+        m_lon = 111320.0 * math.cos(math.radians(lat))
+
+        def p(xm, ym):
+            return (round(118.79 + xm / m_lon, 6), round(lat + ym / m_lat, 6))
+
+        # Yard A (y=+80m, north HSR yard): enters from West main, exits East via 3.2 km flying junction to South line!
+        # Yard B (y=0m, south line): isolated from West main, goes straight East to South line.
+        west_in = [p(0, 80), p(1000, 80), p(2000, 80), p(3000, 80)]
+        yard_a_plat = [p(3000, 80), p(3500, 80), p(4000, 80)]
+        east_chord = [p(4000, 80), p(5000, 80), p(6000, 40), p(7200, 0)]
+        yard_b_south = [p(3000, 0), p(3500, 0), p(4000, 0), p(5500, 0), p(7200, 0)]
+        south_east_out = [p(7200, 0), p(8500, 0), p(11000, 0), p(15000, 0)]
+        plat_a = [p(3300, 77), p(3700, 77), p(3700, 73), p(3300, 73), p(3300, 77)]
+
+        with TemporaryDirectory() as td:
+            tdir = Path(td)
+            arc = tdir / 'hub.ndjson.xz'
+            _write_archive(arc, [
+                ('rail', 0, {'type': 'HSR', 'service': 'main', 'speed': 350}, west_in),
+                ('rail', 0, {'type': 'HSR', 'service': 'siding', 'speed': 120}, yard_a_plat),
+                ('rail', 0, {'type': 'HSR', 'service': 'main', 'speed': 250}, east_chord),
+                ('rail', 0, {'type': 'HSR', 'service': 'main', 'speed': 250}, yard_b_south),
+                ('rail', 0, {'type': 'HSR', 'service': 'main', 'speed': 300}, south_east_out),
+                ('platform', 1, {}, plat_a),
+            ])
+            g = graph.OsmRailGraph(arc)
+            rev_adj = ort.platform_dispatch._build_rev_turn_adj(g) if hasattr(ort, 'platform_dispatch') else None
+            if rev_adj is None:
+                from osm_routing.platform_dispatch import _build_rev_turn_adj
+                rev_adj = _build_rev_turn_adj(g)
+
+            tr_db = tdir / 'trains.sqlite'
+            rel_db = tdir / 'relations.sqlite'
+            with sqlite3.connect(tr_db) as db:
+                db.executescript("""
+                    CREATE TABLE stops(id TEXT, name TEXT, lat REAL, lon REAL);
+                    CREATE TABLE trips(id TEXT, number TEXT, service TEXT, shape TEXT);
+                    CREATE TABLE times(trip TEXT, station TEXT, seq INTEGER, arrival TEXT, departure TEXT);
+                """)
+                db.executemany('INSERT INTO stops VALUES(?,?,?,?)', [
+                    ('W', '西站', p(0, 80)[1], p(0, 80)[0]),
+                    ('NKH', '南京南', p(3500, 40)[1], p(3500, 40)[0]),
+                    ('E', '东站', p(15000, 0)[1], p(15000, 0)[0]),
+                ])
+                db.execute("INSERT INTO trips VALUES('G950T','G950','S1','')")
+                db.executemany('INSERT INTO times VALUES(?,?,?,?,?)', [
+                    ('G950T', 'W', 1, '11:00:00', '11:00:00'),
+                    ('G950T', 'NKH', 2, '12:03:00', '12:09:00'),
+                    ('G950T', 'E', 3, '12:36:00', '12:36:00'),
+                ])
+
+            # Arriving display leg ends at Yard A (y=80m), departing shape leg starts at Yard B (y=0m) -> 80m jump!
+            disp_coords = [p(0, 80), p(1000, 80), p(2000, 80), p(3000, 80), p(3500, 80)]
+            disp_ds = geometry.polyline_cum_m(disp_coords)
+            shape_coords = [p(3500, 0), p(4000, 0), p(5500, 0), p(7200, 0), p(8500, 0), p(11000, 0), p(15000, 0)]
+            shape_ds = [round(10000.0 + d, 2) for d in geometry.polyline_cum_m(shape_coords)]
+            with sqlite3.connect(rel_db) as rdb:
+                rdb.execute('CREATE TABLE profiles(trip TEXT, anchors BLOB)')
+                rdb.execute('INSERT INTO profiles VALUES(?,?)', ('G950T', geometry.pack_blob([None, 10000.0, shape_ds[-1]])))
+
+            shape_full = {'inferred:G950T': (shape_ds, shape_coords, [[0, len(shape_coords) - 1, 10000.0, shape_ds[-1], 3]], [None, [0, len(shape_coords) - 1]], 1, 1)}
+            trip_ov = {}
+            disp_full = {('G950T', 0): (disp_ds, disp_coords, [[0, len(disp_coords) - 1, 0.0, disp_ds[-1], 3]], 1, 1)}
+            metrics = ort.stitch_display_seams(
+                g, rev_adj, tr_db, rel_db, {'G950T': 'hsr_strict'}, shape_full, trip_ov, disp_full,
+            )
+            self.assertEqual(metrics['displaySeamsBidirectionalBridged'], 1, metrics)
+            self.assertIn('trip:G950T', trip_ov)
+            new_d_end = disp_full[('G950T', 0)][1][-1]
+            new_s_start = trip_ov['trip:G950T'][1][0]
+            self.assertLess(geometry.dist_m(new_d_end[0], new_d_end[1], new_s_start[0], new_s_start[1]), 0.5)
+            self.assertAlmostEqual(trip_ov['trip:G950T'][0][0], 10000.0, delta=0.05)
+
 
 if __name__ == '__main__':
     unittest.main()

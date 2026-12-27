@@ -162,7 +162,22 @@ const regionLive = (() => {
     }
     return edges;
   }
-  function locate(run,t,zoom=0) {
+  function runEndpointGeo(run,atSec) {
+    const at=peerDistance(run.curve,atSec);
+    if (at===null) return null;
+    const pieces=run.pieces || (run.path?.length ? [run.path] : []);
+    if (!pieces.length) return null;
+    const piece=selectTrackPiece(pieces,at,at,at) || pieces[0];
+    return samplePieceGeo(piece,at).geo;
+  }
+  function displayEndGeo(run,atEnd) {
+    const pieces=run.pieces || (run.path?.length ? [run.path] : []);
+    if (!pieces.length) return null;
+    const piece=atEnd ? pieces[pieces.length-1] : pieces[0];
+    const pt=atEnd ? piece[piece.length-1] : piece[0];
+    return pt ? [pt[1],pt[2]] : null;
+  }
+  function locate(run,t,zoom=0,fadeInAt=null,fadeOutAt=null) {
     if (t<run.start || t>=run.end) return null;
     const at=peerDistance(run.curve,t);
     if (at===null) return null;
@@ -186,7 +201,24 @@ const regionLive = (() => {
     const bearing=trackBearingAt(coord,at,30) ?? fallbackBearing;
     const departedAt=departure ? Math.max(run.start,departure[0]) : run.start;
     const arrivingAt=Number.isFinite(nextArrival?.[0]) ? Math.min(run.end,nextArrival[0]) : run.end;
-    const opacity=parked || zoom>=parkedConsistMinZoom ? 1 : stationFadeOpacity(t,departedAt,arrivingAt);
+    let opacity=1;
+    if (!parked && zoom<parkedConsistMinZoom) {
+      opacity=stationFadeOpacity(t,departedAt,arrivingAt);
+    } else if (zoom>=parkedConsistMinZoom) {
+      if (parked) {
+        const discontIn=pieceSeamGapM(pieces,at)>seamlessPlatformGapM || (fadeInAt!==null && Math.abs(activeStop[1]-fadeInAt)<=1);
+        const discontOut=fadeOutAt!==null && Math.abs(activeStop[2]-fadeOutAt)<=1;
+        if (discontIn) opacity=Math.min(opacity,stationFadeOpacity(t,activeStop[1],Infinity));
+        if (discontOut) opacity=Math.min(opacity,stationFadeOpacity(t,-Infinity,activeStop[2]));
+      } else {
+        if (Number.isFinite(legEnd) && pieceSeamGapM(pieces,legEnd)>seamlessPlatformGapM) {
+          opacity=Math.min(opacity,stationFadeOpacity(t,-Infinity,arrivingAt));
+        }
+        if (fadeInAt!==null && Math.abs(departedAt-fadeInAt)<=1) {
+          opacity=Math.min(opacity,stationFadeOpacity(t,departedAt,Infinity));
+        }
+      }
+    }
     let speedKmh=null;
     if (!parked) {
       const a=peerDistance(run.curve,t-1), b=peerDistance(run.curve,t+1);
@@ -316,6 +348,19 @@ const regionLive = (() => {
       return true;
     }
     const displaying=new Set();
+    const profByKey=zoom>=parkedConsistMinZoom ? new Map(entry.runs.map(r=>[runKey(r.id,r.day),r])) : null;
+    const fadeInAtByKey=new Map(), fadeOutAtByKey=new Map();
+    if (zoom>=parkedConsistMinZoom && entry.display?.length) {
+      for (const dRun of entry.display) {
+        const dKey=runKey(dRun.id,dRun.day);
+        const prof=profByKey?.get(dKey);
+        if (!prof) continue;
+        const endGeo=displayEndGeo(dRun,true), nextGeo=runEndpointGeo(prof,dRun.end);
+        if (endGeo && nextGeo && geoDistM(endGeo,nextGeo)>seamlessPlatformGapM) fadeInAtByKey.set(dKey,dRun.end);
+        const startGeo=displayEndGeo(dRun,false), prevGeo=runEndpointGeo(prof,dRun.start);
+        if (startGeo && prevGeo && geoDistM(startGeo,prevGeo)>seamlessPlatformGapM) fadeOutAtByKey.set(dKey,dRun.start);
+      }
+    }
     for (const run of entry.display || []) {
       const sec=(time-run.midnight)/1000;
       const pose=displayMotion(run,sec);
@@ -327,7 +372,11 @@ const regionLive = (() => {
       const coord=curve(pose.at);
       if (zoom>=8 && !inView(coord)) continue;
       const bearing=trackBearingAt(curve,pose.at,30) ?? 0;
-      const opacity=zoom>=parkedConsistMinZoom ? 1 : stationFadeOpacity(sec,run.start,run.end);
+      let opacity=zoom>=parkedConsistMinZoom ? 1 : stationFadeOpacity(sec,run.start,run.end);
+      if (zoom>=parkedConsistMinZoom) {
+        if (fadeInAtByKey.get(key)===run.end) opacity=Math.min(opacity,stationFadeOpacity(sec,-Infinity,run.end));
+        if (fadeOutAtByKey.get(key)===run.start) opacity=Math.min(opacity,stationFadeOpacity(sec,run.start,Infinity));
+      }
       const head={type:'Feature',geometry:{type:'Point',coordinates:coord},properties:{
         id:run.id,day:run.day,number:run.number,prefix:run.number[0],parked:false,priority:false,bearing,opacity,
         fallback:!run.osmRouted,singleTrack:Boolean(run.osmRouted && !run.directedTrack),
@@ -354,7 +403,7 @@ const regionLive = (() => {
       const inDwell=zoom>=8 && run.stops.some(stop=>addCall(run,stop));
       if (inDwell && zoom<parkedConsistMinZoom) continue;
       if (displaying.has(key) || focus?.selected===key) continue;
-      const located=locate(run,(time-run.midnight)/1000,zoom);
+      const located=locate(run,(time-run.midnight)/1000,zoom,fadeInAtByKey.get(key) ?? null,fadeOutAtByKey.get(key) ?? null);
       if (!located) continue;
       if (zoom>=8 && !inView(located.feature.geometry.coordinates)) continue;
       if (located.feature.properties.parkedConsist) {

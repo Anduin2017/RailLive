@@ -40,7 +40,8 @@ from .geometry import (
     unpack_track_arrays,
 )
 from .graph import OsmRailGraph
-from .platform_dispatch import dispatch_hub_platforms
+from .platform_dispatch import _build_rev_turn_adj, dispatch_hub_platforms
+from .seam_stitch import stitch_display_seams, stitch_shape_internal_seams
 from .station_splice import end_chord_bearing, splice_station_departure
 
 _SCHEMA_SQL = """
@@ -693,6 +694,147 @@ class _RouteAssembler:
         return [round(d, 2) for d in out_ds], out_coords, out_spans, new_legs, directed_flag, osm_flag
 
 
+def _assemble_and_write_routes(
+    output_path: Path,
+    graph: OsmRailGraph,
+    chunk_results: dict,
+    shape_plans: dict,
+    display_plans: list,
+    trains_db: Path,
+    relations_db: Path,
+    region_db: Path,
+    trip_class_map: Dict[str, str],
+    tier_trip_counts: collections.Counter,
+    unique_chunks: dict,
+    reversal_splits: int,
+    resolved_archive: Path,
+    match_seconds: float,
+    t_total: float,
+    workers: int,
+    rel_sig: str,
+    cache_key: str,
+) -> dict:
+    t_write = time.monotonic()
+    assembler = _RouteAssembler(chunk_results, graph=graph)
+    shape_full_routes = {}
+    shape_tiers = {}
+    shape_stops = {}
+    shape_osm_count = shape_dir_count = 0
+    for sid, (coords, ds, sc, legs, tier, planned) in shape_plans.items():
+        ods, ocoords, ospans, olegs, dflag, oflag = assembler.assemble(coords, ds, sc, legs, planned, tier)
+        shape_osm_count += oflag
+        shape_dir_count += dflag
+        shape_full_routes[sid] = (ods, ocoords, ospans, olegs, dflag, oflag)
+        shape_tiers[sid] = tier
+        shape_stops[sid] = sc
+
+    rev_adj = _build_rev_turn_adj(graph)
+    shape_bridge_metrics = stitch_shape_internal_seams(graph, rev_adj, shape_tiers, shape_stops, shape_full_routes)
+    trip_overrides, dispatch_metrics = dispatch_hub_platforms(
+        graph, trains_db, relations_db, trip_class_map, shape_full_routes,
+    )
+
+    display_full_routes = {}
+    disp_osm_count = 0
+    for trip, seq, coords, ds, sc, tier, planned in display_plans:
+        ods, ocoords, ospans, _, dflag, oflag = assembler.assemble(coords, ds, sc, None, planned, tier)
+        disp_osm_count += oflag
+        display_full_routes[(trip, seq)] = (ods, ocoords, ospans, dflag, oflag)
+
+    display_stitch_metrics = stitch_display_seams(
+        graph, rev_adj, trains_db, relations_db, trip_class_map,
+        shape_full_routes, trip_overrides, display_full_routes,
+    )
+
+    tmp = output_path.with_suffix('.building')
+    tmp.unlink(missing_ok=True)
+    with closing(sqlite3.connect(tmp)) as out:
+        out.executescript(_SCHEMA_SQL)
+        shape_outputs = {}
+        for sid, (ods, ocoords, ospans, olegs, dflag, oflag) in shape_full_routes.items():
+            shape_outputs[sid] = (ocoords, ospans, olegs)
+            out.execute(
+                'INSERT INTO shape_routes VALUES(?,?,?,?,?,?)',
+                (sid, pack_track_arrays(ods, ocoords), pack_json_raw(ospans),
+                 pack_json_raw(olegs) if olegs is not None else None, dflag, oflag),
+            )
+        del shape_full_routes
+        for trip_key, (ods, ocoords, ospans, olegs, dflag, oflag) in trip_overrides.items():
+            out.execute(
+                'INSERT INTO shape_routes VALUES(?,?,?,?,?,?)',
+                (trip_key, pack_track_arrays(ods, ocoords), pack_json_raw(ospans),
+                 pack_json_raw(olegs) if olegs is not None else None, dflag, oflag),
+            )
+        del trip_overrides
+        for (trip, seq), (ods, ocoords, ospans, dflag, oflag) in display_full_routes.items():
+            out.execute(
+                'INSERT INTO display_routes VALUES(?,?,?,?,?,?)',
+                (trip, seq, pack_track_arrays(ods, ocoords), pack_json_raw(ospans), dflag, oflag),
+            )
+        del display_full_routes
+
+        t_metrics = time.monotonic()
+        metric_rows = _build_osm_trip_metrics(trains_db, region_db, shape_outputs, workers)
+        out.executemany('INSERT INTO trip_metrics VALUES(?,?,?,?)', metric_rows)
+        metrics_seconds = round(time.monotonic() - t_metrics, 2)
+
+        total_chunks = assembler.chunk_ok + sum(assembler.chunk_fail_reasons.values())
+        summary = {
+            'enabled': True,
+            'algoVersion': ALGO_VERSION,
+            'archive': resolved_archive.name,
+            'graphBuildSeconds': graph.build_seconds,
+            'matchSeconds': match_seconds,
+            'metricsSeconds': metrics_seconds,
+            'writeSeconds': round(time.monotonic() - t_write, 2),
+            'totalSeconds': round(time.monotonic() - t_total, 2),
+            'workers': workers,
+            'tierTripCounts': dict(tier_trip_counts),
+            'uniqueChunks': len(unique_chunks),
+            'chunksTotal': total_chunks,
+            'chunksMatched': assembler.chunk_ok,
+            'chunkSuccessPct': round(100.0 * assembler.chunk_ok / max(1, total_chunks), 2),
+            'pass2HsrFixes': assembler.pass2_hsr_fixes,
+            'pass2ConvFixes': assembler.pass2_conv_fixes,
+            'relaxedBearingFixes': assembler.relaxed_bearing_fixes,
+            'rescueSplitFixes': assembler.rescue_split_fixes,
+            'stationSeamsTotal': assembler.station_seams_total,
+            'samePlatformSeams': assembler.same_platform_seams,
+            'samePlatformPct': round(100.0 * assembler.same_platform_seams / max(1, assembler.station_seams_total), 2),
+            'throatSplicesApplied': assembler.throat_splices_applied,
+            'platformArrivalPct': round(100.0 * assembler.platform_arrivals / max(1, assembler.chunk_ok), 2),
+            'platformDeparturePct': round(100.0 * assembler.platform_departures / max(1, assembler.chunk_ok), 2),
+            **shape_bridge_metrics,
+            **dispatch_metrics,
+            **display_stitch_metrics,
+            'fallbackReasons': dict(assembler.chunk_fail_reasons.most_common()),
+            'reversalSplits': reversal_splits,
+            'totalKm': round(assembler.total_km, 1),
+            'osmRoutedKm': round(assembler.osm_km, 1),
+            'osmRoutedKmPct': round(100.0 * assembler.osm_km / max(1e-6, assembler.total_km), 2),
+            'directedKm': round(assembler.directed_km, 1),
+            'directedKmPct': round(100.0 * assembler.directed_km / max(1e-6, assembler.total_km), 2),
+            'singleTrackOsmKm': round(assembler.single_track_osm_km, 1),
+            'singleTrackOsmKmPct': round(100.0 * assembler.single_track_osm_km / max(1e-6, assembler.total_km), 2),
+            'fallbackKm': round(assembler.fallback_km, 1),
+            'hsrStrictOnConvNearHsrKm': round(assembler.hsr_on_conv_near_hsr_km, 1),
+            'convOnHsrNearConvKm': round(assembler.conv_on_hsr_near_conv_km, 1),
+            'shapesTotal': len(shape_plans),
+            'shapesOsmRouted': shape_osm_count,
+            'shapesDirected': shape_dir_count,
+            'displayLegsTotal': len(display_plans),
+            'displayLegsOsmRouted': disp_osm_count,
+            'origVerticesTotal': assembler.orig_verts_total,
+            'newVerticesTotal': assembler.new_verts_total,
+            'vertexRatio': round(assembler.new_verts_total / max(1, assembler.orig_verts_total), 3),
+        }
+        out.execute('INSERT INTO meta VALUES(?,?,1)', (rel_sig, cache_key))
+        out.execute('INSERT INTO summary VALUES(?)', (json.dumps(summary, ensure_ascii=False),))
+        out.commit()
+    tmp.replace(output_path)
+    return summary
+
+
 def build(
     manifest_path: Optional[Path] = None,
     archive_path: Optional[Path] = None,
@@ -761,104 +903,12 @@ def build(
     graph = OsmRailGraph(resolved_archive)
     workers = jobs or min(12, os.cpu_count() or 4)
     chunk_results, match_seconds = _solve_unique_chunks(graph, unique_chunks, workers)
-
-    t_write = time.monotonic()
-    assembler = _RouteAssembler(chunk_results, graph=graph)
-    tmp = output_path.with_suffix('.building')
-    tmp.unlink(missing_ok=True)
-    with closing(sqlite3.connect(tmp)) as out:
-        out.executescript(_SCHEMA_SQL)
-        shape_osm_count = shape_dir_count = 0
-        shape_outputs = {}
-        shape_full_routes = {}
-        for sid, (coords, ds, sc, legs, tier, planned) in shape_plans.items():
-            ods, ocoords, ospans, olegs, dflag, oflag = assembler.assemble(coords, ds, sc, legs, planned, tier)
-            shape_osm_count += oflag
-            shape_dir_count += dflag
-            shape_outputs[sid] = (ocoords, ospans, olegs)
-            shape_full_routes[sid] = (ods, ocoords, ospans, olegs, dflag, oflag)
-            out.execute(
-                'INSERT INTO shape_routes VALUES(?,?,?,?,?,?)',
-                (sid, pack_track_arrays(ods, ocoords), pack_json_raw(ospans),
-                 pack_json_raw(olegs) if olegs is not None else None, dflag, oflag),
-            )
-        trip_overrides, dispatch_metrics = dispatch_hub_platforms(
-            graph, trains_db, relations_db, trip_class_map, shape_full_routes,
-        )
-        del shape_full_routes
-        for trip_key, (ods, ocoords, ospans, olegs, dflag, oflag) in trip_overrides.items():
-            out.execute(
-                'INSERT INTO shape_routes VALUES(?,?,?,?,?,?)',
-                (trip_key, pack_track_arrays(ods, ocoords), pack_json_raw(ospans),
-                 pack_json_raw(olegs) if olegs is not None else None, dflag, oflag),
-            )
-        del trip_overrides
-        disp_osm_count = 0
-        for trip, seq, coords, ds, sc, tier, planned in display_plans:
-            ods, ocoords, ospans, _, dflag, oflag = assembler.assemble(coords, ds, sc, None, planned, tier)
-            disp_osm_count += oflag
-            out.execute(
-                'INSERT INTO display_routes VALUES(?,?,?,?,?,?)',
-                (trip, seq, pack_track_arrays(ods, ocoords), pack_json_raw(ospans), dflag, oflag),
-            )
-
-        t_metrics = time.monotonic()
-        metric_rows = _build_osm_trip_metrics(trains_db, region_db, shape_outputs, workers)
-        out.executemany('INSERT INTO trip_metrics VALUES(?,?,?,?)', metric_rows)
-        metrics_seconds = round(time.monotonic() - t_metrics, 2)
-
-        total_chunks = assembler.chunk_ok + sum(assembler.chunk_fail_reasons.values())
-        summary = {
-            'enabled': True,
-            'algoVersion': ALGO_VERSION,
-            'archive': resolved_archive.name,
-            'graphBuildSeconds': graph.build_seconds,
-            'matchSeconds': match_seconds,
-            'metricsSeconds': metrics_seconds,
-            'writeSeconds': round(time.monotonic() - t_write, 2),
-            'totalSeconds': round(time.monotonic() - t_total, 2),
-            'workers': workers,
-            'tierTripCounts': dict(tier_trip_counts),
-            'uniqueChunks': len(unique_chunks),
-            'chunksTotal': total_chunks,
-            'chunksMatched': assembler.chunk_ok,
-            'chunkSuccessPct': round(100.0 * assembler.chunk_ok / max(1, total_chunks), 2),
-            'pass2HsrFixes': assembler.pass2_hsr_fixes,
-            'pass2ConvFixes': assembler.pass2_conv_fixes,
-            'relaxedBearingFixes': assembler.relaxed_bearing_fixes,
-            'rescueSplitFixes': assembler.rescue_split_fixes,
-            'stationSeamsTotal': assembler.station_seams_total,
-            'samePlatformSeams': assembler.same_platform_seams,
-            'samePlatformPct': round(100.0 * assembler.same_platform_seams / max(1, assembler.station_seams_total), 2),
-            'throatSplicesApplied': assembler.throat_splices_applied,
-            'platformArrivalPct': round(100.0 * assembler.platform_arrivals / max(1, assembler.chunk_ok), 2),
-            'platformDeparturePct': round(100.0 * assembler.platform_departures / max(1, assembler.chunk_ok), 2),
-            **dispatch_metrics,
-            'fallbackReasons': dict(assembler.chunk_fail_reasons.most_common()),
-            'reversalSplits': reversal_splits,
-            'totalKm': round(assembler.total_km, 1),
-            'osmRoutedKm': round(assembler.osm_km, 1),
-            'osmRoutedKmPct': round(100.0 * assembler.osm_km / max(1e-6, assembler.total_km), 2),
-            'directedKm': round(assembler.directed_km, 1),
-            'directedKmPct': round(100.0 * assembler.directed_km / max(1e-6, assembler.total_km), 2),
-            'singleTrackOsmKm': round(assembler.single_track_osm_km, 1),
-            'singleTrackOsmKmPct': round(100.0 * assembler.single_track_osm_km / max(1e-6, assembler.total_km), 2),
-            'fallbackKm': round(assembler.fallback_km, 1),
-            'hsrStrictOnConvNearHsrKm': round(assembler.hsr_on_conv_near_hsr_km, 1),
-            'convOnHsrNearConvKm': round(assembler.conv_on_hsr_near_conv_km, 1),
-            'shapesTotal': len(shape_plans),
-            'shapesOsmRouted': shape_osm_count,
-            'shapesDirected': shape_dir_count,
-            'displayLegsTotal': len(display_plans),
-            'displayLegsOsmRouted': disp_osm_count,
-            'origVerticesTotal': assembler.orig_verts_total,
-            'newVerticesTotal': assembler.new_verts_total,
-            'vertexRatio': round(assembler.new_verts_total / max(1, assembler.orig_verts_total), 3),
-        }
-        out.execute('INSERT INTO meta VALUES(?,?,1)', (rel_sig, cache_key))
-        out.execute('INSERT INTO summary VALUES(?)', (json.dumps(summary, ensure_ascii=False),))
-        out.commit()
-    tmp.replace(output_path)
+    summary = _assemble_and_write_routes(
+        output_path, graph, chunk_results, shape_plans, display_plans,
+        trains_db, relations_db, region_db, trip_class_map, tier_trip_counts,
+        unique_chunks, reversal_splits, resolved_archive, match_seconds,
+        t_total, workers, rel_sig, cache_key,
+    )
 
     try:
         route_cache_dir.mkdir(parents=True, exist_ok=True)

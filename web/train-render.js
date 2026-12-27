@@ -277,9 +277,23 @@ const physicalTrainLengthMeters=210;
 const parkedConsistMinZoom=14.5;
 const parkedSameTrackLateralM=3.6;
 const parkedSameTrackLongitudinalM=230;
+const seamlessPlatformGapM=15;
 const originBoardSeconds=120;
 const terminalBoardSeconds=240;
 const terminalFadeSeconds=60;
+
+function pieceSeamGapM(pieces,at) {
+  if (!pieces || pieces.length<2 || !Number.isFinite(at)) return 0;
+  for (let k=1; k<pieces.length; k++) {
+    const prev=pieces[k-1], next=pieces[k];
+    if (!prev?.length || !next?.length) continue;
+    const pEnd=prev[prev.length-1], nStart=next[0];
+    if (Math.abs(pEnd[0]-at)<=2 && Math.abs(nStart[0]-at)<=2) {
+      return geoDistM([pEnd[1],pEnd[2]],[nStart[1],nStart[2]]);
+    }
+  }
+  return 0;
+}
 
 function parkedClockText(seconds) {
   const sec=Math.max(0,Math.floor(seconds));

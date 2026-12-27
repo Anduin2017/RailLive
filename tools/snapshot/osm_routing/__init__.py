@@ -42,6 +42,7 @@ from .graph import DirEdge, OsmRailGraph
 from .matcher import match_corridor
 from .station_splice import splice_station_departure
 from .platform_dispatch import dispatch_hub_platforms
+from .seam_stitch import stitch_display_seams, stitch_shape_internal_seams
 from .pipeline import (
     build,
     compute_cache_key,
@@ -77,6 +78,8 @@ __all__ = [
     'decode_microdeg',
     'detect_reversals',
     'dispatch_hub_platforms',
+    'stitch_display_seams',
+    'stitch_shape_internal_seams',
     'dist_m',
     'flags_for_range',
     'gtfs_dist_m',

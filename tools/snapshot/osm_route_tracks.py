@@ -55,6 +55,8 @@ from osm_routing import (  # noqa: F401
     simplify_dp_m,
     splice_station_departure,
     split_span_into_chunks,
+    stitch_display_seams,
+    stitch_shape_internal_seams,
     strip_endpoint_hooks,
     unpack_blob,
     unpack_json_raw,

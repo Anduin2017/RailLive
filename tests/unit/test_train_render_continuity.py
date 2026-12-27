@@ -327,6 +327,14 @@ for (const gapM of [5, 27, 215]) {
   };
   const termCars = trainCarriages(termHead, 1000, termCurve, -Infinity, 1);
   assertCleanConsist(termCars, 90, ([, y]) => Math.abs((y - lat) * mLat), 'Phase3 terminal at=1000');
+
+  // Seam gap detector: returns 0 for continuous single-piece tracks and exact distance for disjoint seams.
+  const {pieceSeamGapM} = sandbox;
+  assert.equal(pieceSeamGapM([platPiece], 500), 0);
+  const disjointA = straightPiece(0, 500, 0, 0, 90);
+  const disjointB = straightPiece(500, 1000, 500, 80, 90);
+  assert.ok(pieceSeamGapM([disjointA, disjointB], 500) > 75 && pieceSeamGapM([disjointA, disjointB], 500) < 85);
+  assert.equal(pieceSeamGapM([disjointA, disjointB], 250), 0);
 }
 
 process.stdout.write('OK\n');

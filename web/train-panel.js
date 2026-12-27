@@ -349,6 +349,38 @@ function trainMotionView(trip, host, runPicker) {
       opacity=rem<terminalFadeSeconds ? Math.max(0,rem/terminalFadeSeconds) : 1;
     } else if (!parked && zoom<parkedConsistMinZoom) {
       opacity=stationFadeOpacity(sec,departedSec,arrivingSec);
+    } else if (zoom>=parkedConsistMinZoom) {
+      const pieces=model?.path?.pieces;
+      const stopGeo=idx=>{
+        const stAt=trip.matchedPath?.stops?.[idx]?.at;
+        if (stAt==null || !pieces?.length) return null;
+        const p=selectTrackPiece(pieces,stAt,stAt,stAt) || pieces[0];
+        return samplePieceGeo(p,stAt).geo;
+      };
+      if (sample.display) {
+        const endG=sample.display.path?.at(-1), nextG=stopGeo(sample.display.seq+1);
+        if (endG && nextG && geoDistM([endG[1],endG[2]],nextG)>seamlessPlatformGapM) {
+          opacity=Math.min(opacity,stationFadeOpacity(sec,-Infinity,sample.display.end));
+        }
+        const stG=sample.display.path?.[0], prevG=stopGeo(sample.display.seq);
+        if (stG && prevG && geoDistM([stG[1],stG[2]],prevG)>seamlessPlatformGapM) {
+          opacity=Math.min(opacity,stationFadeOpacity(sec,sample.display.start,Infinity));
+        }
+      } else if (parked) {
+        const dwellIdx=calls.findIndex(c=>c.arrive!==null && c.depart!==null && c.arrive<=sec && sec<c.depart);
+        if (dwellIdx>=0) {
+          const curG=stopGeo(dwellIdx);
+          const incDisp=trip.displayLegs?.find(l=>l.seq===dwellIdx-1);
+          const outDisp=trip.displayLegs?.find(l=>l.seq===dwellIdx);
+          const incGap=incDisp?.path?.length && curG ? geoDistM([incDisp.path.at(-1)[1],incDisp.path.at(-1)[2]],curG) : pieceSeamGapM(pieces,at);
+          if (incGap>seamlessPlatformGapM) opacity=Math.min(opacity,stationFadeOpacity(sec,calls[dwellIdx].arrive,Infinity));
+          if (outDisp?.path?.length && curG && geoDistM([outDisp.path[0][1],outDisp.path[0][2]],curG)>seamlessPlatformGapM) {
+            opacity=Math.min(opacity,stationFadeOpacity(sec,-Infinity,calls[dwellIdx].depart));
+          }
+        }
+      } else if (Number.isFinite(sample.legEnd) && pieceSeamGapM(pieces,sample.legEnd)>seamlessPlatformGapM) {
+        opacity=Math.min(opacity,stationFadeOpacity(sec,-Infinity,arrivingSec));
+      }
     }
     const zoomChanged=lastZoom!==zoom;
     if (!moved && caption===lastCaption && parked===lastParked && !zoomChanged && opacity===1) return;
