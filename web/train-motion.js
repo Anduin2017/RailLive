@@ -17,18 +17,70 @@ function peerDistance(samples, t) {
 
 // Geometry distances use the unshifted GTFS coordinates; apply the basemap
 // transform only when drawing. All internal motion quantities use metres and seconds.
-function motionPath(points, trackSpans = null) {
+function motionPath(points, trackSpans = null, inferredLegs = null) {
   const metres = Math.PI * 6371008.8 / 180;
   const segments = [];
+  const pieces = [];
   const distances = Array.from({length: points.length}, () => 0);
   let length = 0;
+
+  const isReversal = (prevPiece, i0, i1) => {
+    if (!prevPiece || prevPiece.length < 2) return false;
+    const [lon0, lat0] = points[i0];
+    let inPt = null;
+    for (let k = prevPiece.length - 2; k >= 0; k--) {
+      if (prevPiece[k][1] !== lon0 || prevPiece[k][2] !== lat0) { inPt = prevPiece[k]; break; }
+    }
+    let outPt = null;
+    for (let k = i0 + 1; k <= i1; k++) {
+      if (points[k][0] !== lon0 || points[k][1] !== lat0) { outPt = points[k]; break; }
+    }
+    if (!inPt || !outPt) return false;
+    const cosLat = Math.max(0.15, Math.cos(lat0 * Math.PI / 180));
+    const ix = (lon0 - inPt[1]) * cosLat, iy = lat0 - inPt[2];
+    const ox = (outPt[0] - lon0) * cosLat, oy = outPt[1] - lat0;
+    const il = Math.hypot(ix, iy), ol = Math.hypot(ox, oy);
+    return il > 1e-10 && ol > 1e-10 && (ix * ox + iy * oy) / (il * ol) < -0.25;
+  };
+
+  const pushSpanSegments = (indexSpans) => {
+    let currentPiece = null;
+    let prevI1 = -1;
+    let prevD1 = NaN;
+    for (const [raw0, raw1] of indexSpans) {
+      const i0 = Math.max(0, raw0), i1 = Math.min(points.length - 1, raw1);
+      if (i1 <= i0) continue;
+      const continuous = Boolean(currentPiece) && i0 === prevI1
+        && Math.abs(distances[i0] - prevD1) <= 0.05
+        && !isReversal(currentPiece, i0, i1);
+      if (!continuous) {
+        currentPiece = [[distances[i0], points[i0][0], points[i0][1]]];
+        pieces.push(currentPiece);
+      }
+      for (let i = i0 + 1; i <= i1; i++) {
+        const start = distances[i - 1], end = distances[i];
+        currentPiece.push([end, points[i][0], points[i][1]]);
+        if (!(end > start)) continue;
+        const [x, y] = points[i - 1], [u, v] = points[i];
+        const scale = metres * Math.cos((y + v) * Math.PI / 360);
+        const dx = (u - x) * scale, dy = (v - y) * metres;
+        const size = Math.hypot(dx, dy);
+        if (!size) continue;
+        segments.push({x, y, u, v, scale, dx, dy, size, start, end});
+      }
+      prevI1 = i1;
+      prevD1 = distances[i1];
+    }
+  };
+
   if (trackSpans?.length) {
     const raw = Array.from({length: points.length}, () => 0);
     for (let i = 1; i < points.length; i++) {
-      const [x,y] = points[i-1], [u,v] = points[i];
-      raw[i] = raw[i-1] + metres * Math.hypot((u-x)*Math.cos((y+v)*Math.PI/360), v-y);
+      const [x, y] = points[i - 1], [u, v] = points[i];
+      raw[i] = raw[i - 1] + metres * Math.hypot((u - x) * Math.cos((y + v) * Math.PI / 360), v - y);
     }
     const assigned = new Uint8Array(points.length);
+    const validSpans = [];
     for (const [i0, i1, d0, d1] of trackSpans) {
       if (i1 <= i0) continue;
       const r0 = raw[i0], rSpan = raw[i1] - r0, dSpan = d1 - d0;
@@ -37,32 +89,25 @@ function motionPath(points, trackSpans = null) {
         distances[i] = d0 + f * dSpan;
         assigned[i] = 1;
       }
+      validSpans.push([i0, i1]);
     }
     for (let i = 1; i < points.length; i++) {
-      if (!assigned[i]) distances[i] = distances[i-1] + (raw[i] - raw[i-1]);
+      if (!assigned[i]) distances[i] = distances[i - 1] + (raw[i] - raw[i - 1]);
     }
-    for (let i = 1; i < points.length; i++) {
-      const start = distances[i-1], end = distances[i];
-      if (!(end > start)) continue;
-      const [x,y] = points[i-1], [u,v] = points[i];
-      const scale = metres * Math.cos((y+v)*Math.PI/360);
-      const dx = (u-x)*scale, dy = (v-y)*metres;
-      const size = Math.hypot(dx,dy);
-      if (!size) continue;
-      segments.push({x,y,u,v,scale,dx,dy,size,start,end});
-    }
+    pushSpanSegments(validSpans);
     length = distances.length ? distances[distances.length - 1] : 0;
   } else {
     for (let i = 1; i < points.length; i++) {
-      const [x,y] = points[i-1], [u,v] = points[i];
-      const scale = metres * Math.cos((y+v)*Math.PI/360);
-      const dx = (u-x)*scale, dy = (v-y)*metres;
-      const size = Math.hypot(dx,dy);
-      if (!size) { distances[i] = length; continue; }
-      segments.push({x,y,u,v,scale,dx,dy,size,start:length,end:length+size});
+      const [x, y] = points[i - 1], [u, v] = points[i];
+      const scale = metres * Math.cos((y + v) * Math.PI / 360);
+      const size = Math.hypot((u - x) * scale, (v - y) * metres);
       length += size;
       distances[i] = length;
     }
+    const validSpans = inferredLegs?.length
+      ? inferredLegs.filter(leg => leg && leg[1] > leg[0])
+      : points.length >= 2 ? [[0, points.length - 1]] : [];
+    pushSpanSegments(validSpans);
   }
   function project(lon, lat, after = -1) {
     let best = null, gap = 1200;
@@ -99,6 +144,32 @@ function motionPath(points, trackSpans = null) {
     }
     return point(at);
   }
+  function piecePoint(piece, at) {
+    let lo = 0, hi = piece.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (piece[mid][0] <= at) lo = mid; else hi = mid;
+    }
+    const [a, x, y] = piece[lo], [b, u, v] = piece[hi];
+    const f = Math.max(0, Math.min(1, (at - a) / (b - a || 1)));
+    return [x + (u - x) * f, y + (v - y) * f];
+  }
+  function betweenPieces(start, end) {
+    const out = [];
+    for (const piece of pieces) {
+      if (piece.length < 2) continue;
+      const lo = Math.max(start, piece[0][0]);
+      const hi = Math.min(end, piece[piece.length - 1][0]);
+      if (!(hi > lo)) continue;
+      const line = [piecePoint(piece, lo)];
+      for (let i = 0; i < piece.length; i++) {
+        if (piece[i][0] > lo && piece[i][0] < hi) line.push([piece[i][1], piece[i][2]]);
+      }
+      line.push(piecePoint(piece, hi));
+      out.push(line);
+    }
+    return out;
+  }
   function between(start,end) {
     return [point(start),...segments.filter(s=>s.end>start && s.end<end).map(s=>[s.u,s.v]),point(end)];
   }
@@ -113,7 +184,7 @@ function motionPath(points, trackSpans = null) {
     const flg=trackSpans[lo]?.[4] || 0;
     return {directedTrack:Boolean(flg&1),osmRouted:Boolean(flg&2)};
   }
-  return {project, point, pointExtended, between, length, distances, flagsAt};
+  return {project, point, pointExtended, between, betweenPieces, pieces, length, distances, flagsAt};
 }
 
 function motionSections(path, lines) {
@@ -308,7 +379,7 @@ function motionLeg(start, end, duration, sections, fast, approach = null) {
 
 function matchTrainPath(trip) {
   if (!trip.geometry?.length) return null;
-  const path=motionPath(trip.geometry,trip.trackSpans);
+  const path=motionPath(trip.geometry,trip.trackSpans,trip.inferredLegs);
   if (!path.length) return null;
   const distances=trip.inferredLegs ? path.distances : null;
   let previous=-1;
@@ -348,10 +419,10 @@ function makeTrainMotion(trip) {
     for (let i=0;i<stops.length;i++) {
       const stop=stops[i];
       if (stop.arrival!==null && seconds>=stop.arrival && seconds<stop.departure && stop.at!==null)
-        return {at:stop.at,speed:0,label:'停靠 · '+stop.name};
+        return {at:stop.at,speed:0,legStart:stop.at,legEnd:stops[i+1]?.at ?? stop.at,label:'停靠 · '+stop.name};
       const next=stops[i+1],leg=legs[i];
       if (leg && seconds>=stop.departure && seconds<next.arrival)
-        return {...leg.sample(seconds-stop.departure),leg,label:stop.name+' → '+next.name};
+        return {...leg.sample(seconds-stop.departure),leg,legStart:stop.at,legEnd:next.at,label:stop.name+' → '+next.name};
     }
     return null;
   }

@@ -22,6 +22,7 @@ from .geometry import (
     point_seg_dist_m,
     polyline_cum_m,
     polyline_length_m,
+    sanitize_way_zfolds,
     strip_endpoint_hooks,
 )
 from .graph import DirEdge, OsmRailGraph
@@ -299,6 +300,7 @@ class _CorridorContext:
                 if not out_coords or dist_m(out_coords[-1][0], out_coords[-1][1], pt[0], pt[1]) >= 0.3:
                     out_coords.append(pt)
 
+        out_coords = sanitize_way_zfolds(out_coords)
         out_coords = adaptive_simplify_dp_m(out_coords, self.all_stops, hub_tol_m=1.2, main_tol_m=4.5, hub_radius_m=1200.0)
         matched_len = polyline_length_m(out_coords)
         if len(out_coords) < 2 or matched_len < 30.0:

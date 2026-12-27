@@ -20,6 +20,7 @@ from departure_paths import geographic
 from line_live import departure_anchors, indexed_profile, label_stops
 from osm_route_tracks import OSM_ROUTES, flags_for_range, load_display_route, load_shape_route
 from region_live import INDEX, DAY, WINDOW, board_windows, slice_window, station_locations, timetable, shape_path, unpack
+from train_relations import inferred_route
 
 ROOT = Path(__file__).resolve().parent
 DELTA = (118, 29, 123, 33)
@@ -31,6 +32,74 @@ def encode(obj):
 
 def write_gzip(path, value):
     path.write_bytes(gzip.compress(encode(value), compresslevel=6, mtime=0))
+
+
+def _is_reversal_at_join(coords, a0, a1, b0, b1):
+    """Detect >104 deg U-turn reversals at a shared span boundary vertex."""
+    px, py = coords[a1]
+    cos_lat = max(0.15, math.cos(math.radians(py)))
+    in_pt = None
+    for k in range(a1 - 1, a0 - 1, -1):
+        if coords[k][0] != px or coords[k][1] != py:
+            in_pt = coords[k]
+            break
+    out_pt = None
+    for k in range(b0 + 1, b1 + 1):
+        if coords[k][0] != px or coords[k][1] != py:
+            out_pt = coords[k]
+            break
+    if in_pt is None or out_pt is None:
+        return False
+    ix, iy = (px - in_pt[0]) * cos_lat, py - in_pt[1]
+    ox, oy = (out_pt[0] - px) * cos_lat, out_pt[1] - py
+    il, ol = math.hypot(ix, iy), math.hypot(ox, oy)
+    return il > 1e-10 and ol > 1e-10 and (ix * ox + iy * oy) / (il * ol) < -0.25
+
+
+def _continuous_runs(coords, spans=None, inferred_legs=None):
+    """Merge consecutive vertex spans into maximal continuous, non-reversing runs."""
+    n = len(coords)
+    if n < 2:
+        return []
+    raw = []
+    if spans:
+        for s in spans:
+            if not s:
+                continue
+            i0, i1 = max(0, int(s[0])), min(n - 1, int(s[1]))
+            if i1 > i0:
+                raw.append((i0, i1))
+    elif inferred_legs is not None:
+        for leg in inferred_legs:
+            if not leg:
+                continue
+            i0, i1 = max(0, int(leg[0])), min(n - 1, int(leg[1]))
+            if i1 > i0:
+                raw.append((i0, i1))
+    else:
+        raw.append((0, n - 1))
+    if not raw:
+        return [(0, n - 1)]
+    runs = []
+    for i0, i1 in raw:
+        if runs and runs[-1][1] == i0 and not _is_reversal_at_join(coords, runs[-1][0], runs[-1][1], i0, i1):
+            runs[-1] = (runs[-1][0], i1)
+        else:
+            runs.append((i0, i1))
+    return runs
+
+
+def _slice_refs(blocks, first_idx, last_idx):
+    """Select all compiled geometry blocks overlapping vertex range [first_idx, last_idx]."""
+    starts, ends, refs_all = blocks
+    if not refs_all:
+        return []
+    lo = bisect_right(ends, first_idx)
+    hi = bisect_left(starts, last_idx)
+    if lo < hi:
+        return refs_all[lo:hi]
+    idx = min(len(refs_all) - 1, max(0, bisect_left(ends, first_idx)))
+    return refs_all[idx:idx + 1]
 
 
 class Compiler:
@@ -51,31 +120,37 @@ class Compiler:
             for y in range(math.floor(s/self.step), math.floor(n/self.step)+1):
                 yield f'{x}_{y}'
 
-    def axis(self, distances, coords):
-        # Consecutive chunks share their boundary vertex. Distances relative to
-        # the first vertex permit reuse on shapes with different mileage origins.
+    def axis(self, distances, coords, spans=None, inferred_legs=None):
+        # Consecutive chunks within the same continuous run share their boundary vertex.
+        # Disjoint span breaks and station reversals always start a fresh block so
+        # no phantom cross-station or cross-gap edge is ever emitted.
         refs = []
+        starts = []
         ends = []
-        i=0
-        for j in range(1,len(coords)):
-            x,y=coords[j]
-            # Use a geographic landmark to cut identical stretches consistently
-            # even when different trips enter the stretch at different offsets.
-            landmark=(round(x*1e5)*73856093 ^ round(y*1e5)*19349663) % 29 == 0
-            if not landmark and j-i<96 and j<len(coords)-1:
-                continue
-            base = distances[i]
-            block = tuple((round((d-base)*100),round(p[0]*1e7),round(p[1]*1e7))
-                          for d,p in zip(distances[i:j+1],coords[i:j+1]))
-            key = self.block_ids.get(block)
-            if key is None:
-                key=len(self.blocks)
-                self.block_ids[block]=key
-                self.blocks.append(block)
-            refs.append((key,round(base,2)))
-            ends.append(j)
-            i=j
-        return ends,refs
+        for run_start, run_end in _continuous_runs(coords, spans, inferred_legs):
+            i = run_start
+            for j in range(run_start + 1, run_end + 1):
+                x, y = coords[j]
+                # Use a geographic landmark to cut identical stretches consistently
+                # even when different trips enter the stretch at different offsets.
+                landmark = (round(x * 1e5) * 73856093 ^ round(y * 1e5) * 19349663) % 29 == 0
+                if not landmark and j - i < 96 and j < run_end:
+                    continue
+                base = distances[i]
+                block = tuple(
+                    (round((d - base) * 100), round(p[0] * 1e7), round(p[1] * 1e7))
+                    for d, p in zip(distances[i:j + 1], coords[i:j + 1])
+                )
+                key = self.block_ids.get(block)
+                if key is None:
+                    key = len(self.blocks)
+                    self.block_ids[block] = key
+                    self.blocks.append(block)
+                refs.append((key, round(base, 2)))
+                starts.append(i)
+                ends.append(j)
+                i = j
+        return starts, ends, refs
 
     def row(self, cells, t, record, refs=()):
         data=encode(record)
@@ -161,9 +236,10 @@ def build(output,step,bounds):
             routed=load_shape_route(shape)
             if routed:
                 ds,coords,spans,*_=routed
-                return ds,coords,spans,compiler.axis(ds,coords)
+                return ds,coords,spans,compiler.axis(ds,coords,spans=spans)
             ds,coords=shape_path(shape)
-            return ds,coords,None,compiler.axis(ds,coords)
+            inferred=inferred_route(shape.split(':',1)[1])[1] if shape.startswith('inferred:') else None
+            return ds,coords,None,compiler.axis(ds,coords,inferred_legs=inferred)
         for trip,rows in groupby(source.execute(sql),lambda row:row[0]):
             num,service,shape,stops=runs[trip]
             axis=None
@@ -179,12 +255,13 @@ def build(output,step,bounds):
                 samples,first,last=slice_window(curve,times,ds,coords,t)
                 valid_at=[at for _,at in samples if at is not None]
                 flags=flags_for_range(spans,min(valid_at),max(valid_at)) if spans and valid_at else 0
-                ends,refs_all=blocks
                 first=max(0,bisect_right(ds,ds[first]-90000)-1)
-                refs=refs_all[bisect_right(ends,first):bisect_left(ends,last-1)+1]
+                if valid_at:
+                    last=max(last,min(len(ds),bisect_left(ds,max(valid_at)+200)+2))
+                refs=_slice_refs(blocks,first,last-1)
                 deps=departure_anchors(stops,anchors,t,t+WINDOW)
                 for dep in deps: dep.extend(places[dep[0]])
-                labels=label_stops(stops,names,t,t+WINDOW)
+                labels=label_stops(stops,names,t,t+WINDOW,anchors)
                 calls=[[names[c],a,b,c,*locations[c]] for c,a,b in stops[1:-1] if a<t+WINDOW and b>t and b>a]
                 rec=[0,trip,offset,samples,refs,deps,labels['arrivals'],calls]
                 if flags: rec.append(flags)
@@ -207,17 +284,16 @@ def build(output,step,bounds):
                         path=unpack(blob)
                         spans=None
                     ds=[p[0] for p in path]
-                    blocks=compiler.axis(ds,[p[1:] for p in path])
+                    blocks=compiler.axis(ds,[p[1:] for p in path],spans=spans)
                 t=bucket+offset*DAY
                 length=ds[-1]
                 ramp=min(60,(arr-dep)/4)
                 lo_d=max(0,(t-dep-ramp)/(arr-dep))*length
                 hi_d=min(1,(t+WINDOW-dep+ramp)/(arr-dep))*length
                 first=max(0,bisect_right(ds,lo_d)-1)
-                last=min(len(path),bisect_left(ds,hi_d)+2)
-                ends,refs_all=blocks
+                last=min(len(path),bisect_left(ds,hi_d+200)+2)
                 first=max(0,bisect_left(ds,ds[min(first,last-2)]-90000)-1)
-                refs=refs_all[bisect_right(ends,first):bisect_left(ends,last-1)+1]
+                refs=_slice_refs(blocks,first,last-1)
                 flags=flags_for_range(spans,lo_d,hi_d) if spans else 0
                 rec=[1,trip,offset,seq,dep,arr,kind,length,refs,names[runs[trip][3][seq+1][0]]]
                 if flags: rec.append(flags)

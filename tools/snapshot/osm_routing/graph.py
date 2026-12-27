@@ -21,6 +21,7 @@ from .geometry import (
     meters_xy,
     point_seg_dist_m,
     polyline_length_m,
+    sanitize_way_zfolds,
 )
 
 
@@ -166,7 +167,7 @@ class OsmRailGraph:
                 seg_i = ipts[a:b + 1]
                 if len(seg_i) < 2 or seg_i[0] == seg_i[-1]:
                     continue
-                coords = [(x / 1e6, y / 1e6) for x, y in seg_i]
+                coords = sanitize_way_zfolds([(x / 1e6, y / 1e6) for x, y in seg_i])
                 length = polyline_length_m(coords)
                 if length < 0.5:
                     continue

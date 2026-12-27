@@ -51,15 +51,20 @@ function trainBodyIcon(color) {
   return id;
 }
 
-function indexedTrackPoint(path,at) {
-  let i=0,j=path.length-1;
-  while (i+1<j) {
-    const mid=(i+j)>>>1;
-    if (path[mid][0]<=at) i=mid; else j=mid;
+function samplePieceGeo(piece,at) {
+  let lo=0, hi=piece.length-1;
+  while (lo+1<hi) {
+    const mid=(lo+hi)>>>1;
+    if (piece[mid][0]<=at) lo=mid; else hi=mid;
   }
-  const [a,x,y]=path[i],[b,u,v]=path[j];
+  const [a,x,y]=piece[lo], [b,u,v]=piece[hi];
   const f=Math.max(0,Math.min(1,(at-a)/(b-a||1)));
-  return {coord:toMapCoordinates([x+(u-x)*f,y+(v-y)*f]),i};
+  return {geo:[x+(u-x)*f,y+(v-y)*f],i:lo};
+}
+
+function indexedTrackPoint(path,at) {
+  const {geo,i}=samplePieceGeo(path,at);
+  return {coord:toMapCoordinates(geo),i};
 }
 
 function extendedTrackPoint(path,at) {
@@ -76,16 +81,152 @@ function extendedTrackPoint(path,at) {
   return indexedTrackPoint(path,at).coord;
 }
 
+function geoDistM(a,b) {
+  const cosLat=Math.max(0.15,Math.cos(((a[1]+b[1])*0.5)*Math.PI/180));
+  return 111320*Math.hypot((b[0]-a[0])*cosLat,b[1]-a[1]);
+}
+
+function bearingDeltaDeg(a,b) {
+  const d=Math.abs(a-b)%360;
+  return d>180 ? 360-d : d;
+}
+
+function selectTrackPiece(pieces,at,legStart=-Infinity,legEnd=Infinity) {
+  if (!pieces?.length) return null;
+  if (pieces.length===1) return pieces[0];
+  const hasStart=Number.isFinite(legStart);
+  const hasEnd=Number.isFinite(legEnd);
+  const legLen=hasStart && hasEnd ? Math.max(0,legEnd-legStart) : Infinity;
+  const snapTol=Math.min(250,legLen*0.25);
+
+  // When a departure anchor sits just before a disjoint track seam, bind
+  // directly to the departing piece from t=t_dep to avoid a post-departure hop.
+  if (hasStart && at>=legStart-0.5) {
+    for (let k=0; k<pieces.length; k++) {
+      const p=pieces[k];
+      const p0=p[0][0], p1=p[p.length-1][0];
+      if (p0>=at && p0<=legEnd && p1>p0 && p0-legStart<=snapTol) {
+        const prev=k>0 ? pieces[k-1] : null;
+        if (!prev || prev[prev.length-1][0]<at ||
+            (prev[0][0]<legStart-1 && Math.abs(prev[prev.length-1][0]-p0)<=1)) {
+          return p;
+        }
+      }
+    }
+  }
+
+  // Symmetrically, when an arrival anchor sits just past a seam, keep the
+  // arriving piece right up to t=t_arr.
+  if (hasEnd && at<=legEnd+0.5) {
+    for (let k=pieces.length-1; k>=0; k--) {
+      const p=pieces[k];
+      const p0=p[0][0], p1=p[p.length-1][0];
+      if (p1<=at && p1>=legStart && p1>p0 && legEnd-p1<=snapTol) {
+        const next=k+1<pieces.length ? pieces[k+1] : null;
+        if (!next || next[0][0]>at ||
+            (next[next.length-1][0]>legEnd+1 && Math.abs(next[0][0]-p1)<=1)) {
+          return p;
+        }
+      }
+    }
+  }
+
+  const hits=[];
+  for (const p of pieces) {
+    if (p[0][0]<=at && at<=p[p.length-1][0]) hits.push(p);
+  }
+  if (hits.length===1) return hits[0];
+  if (hits.length>1) {
+    if (hasEnd && Math.abs(at-legEnd)<1) return hits[0];
+    return hits[hits.length-1];
+  }
+
+  let best=pieces[0], bestDist=Infinity;
+  for (const p of pieces) {
+    const p0=p[0][0], p1=p[p.length-1][0];
+    const dist=Math.max(p0-at,at-p1,0);
+    if (dist<bestDist) { bestDist=dist; best=p; }
+  }
+  return best;
+}
+
+function pieceEndTangent(piece,at,domainStart,domainEnd,forward) {
+  const origin=samplePieceGeo(piece,at).geo;
+  const probe=Math.min(18,domainEnd-domainStart);
+  if (probe>1e-6) {
+    const target=samplePieceGeo(piece,forward ? at+probe : at-probe).geo;
+    const dist=geoDistM(origin,target);
+    if (dist>1e-3) {
+      return forward
+        ? [(target[0]-origin[0])/dist,(target[1]-origin[1])/dist]
+        : [(origin[0]-target[0])/dist,(origin[1]-target[1])/dist];
+    }
+  }
+  if (forward) {
+    for (let k=1; k<piece.length; k++) {
+      const dist=geoDistM(origin,[piece[k][1],piece[k][2]]);
+      if (dist>1e-3) return [(piece[k][1]-origin[0])/dist,(piece[k][2]-origin[1])/dist];
+    }
+  } else {
+    for (let k=piece.length-2; k>=0; k--) {
+      const dist=geoDistM([piece[k][1],piece[k][2]],origin);
+      if (dist>1e-3) return [(origin[0]-piece[k][1])/dist,(origin[1]-piece[k][2])/dist];
+    }
+  }
+  return [0,0];
+}
+
+// Evaluate a piecewise-continuous track strictly inside the active piece and
+// current leg [legStart, legEnd], with exact C^1 tangent extrapolation beyond
+// either endpoint so carriages and bearings never cross disjoint seams or reversals.
+function boundedPieceCurve(pieces,at,legStart=-Infinity,legEnd=Infinity) {
+  const piece=selectTrackPiece(pieces,at,legStart,legEnd);
+  if (!piece || piece.length<2) {
+    const fallback=piece?.[0] ? toMapCoordinates([piece[0][1],piece[0][2]]) : [0,0];
+    const fn=()=>fallback;
+    fn.piece=piece;
+    return fn;
+  }
+  const p0=piece[0][0], p1=piece[piece.length-1][0];
+  let domainStart=Number.isFinite(legStart) ? Math.max(p0,legStart) : p0;
+  let domainEnd=Number.isFinite(legEnd) ? Math.min(p1,legEnd) : p1;
+  if (domainEnd-domainStart<0.5) {
+    domainStart=p0;
+    domainEnd=p1;
+  }
+  const startGeo=samplePieceGeo(piece,domainStart).geo;
+  const endGeo=samplePieceGeo(piece,domainEnd).geo;
+  const startTan=pieceEndTangent(piece,domainStart,domainStart,domainEnd,true);
+  const endTan=pieceEndTangent(piece,domainEnd,domainStart,domainEnd,false);
+  const curve=s=>{
+    if (s<domainStart) {
+      const delta=s-domainStart;
+      return toMapCoordinates([startGeo[0]+startTan[0]*delta,startGeo[1]+startTan[1]*delta]);
+    }
+    if (s>domainEnd) {
+      const delta=s-domainEnd;
+      return toMapCoordinates([endGeo[0]+endTan[0]*delta,endGeo[1]+endTan[1]*delta]);
+    }
+    return toMapCoordinates(samplePieceGeo(piece,s).geo);
+  };
+  curve.piece=piece;
+  curve.domainStart=domainStart;
+  curve.domainEnd=domainEnd;
+  return curve;
+}
+
 // Both the area map and the selected run sample the same offline display leg.
 function displayMotion(leg,t) {
   const duration=leg.end-leg.start, elapsed=t-leg.start;
   if (elapsed<0 || elapsed>=duration) return null;
+  const pieces=leg.pieces || (leg.path?.length ? [leg.path] : []);
+  if (!pieces.length) return null;
   const ramp=Math.min(60,duration/4), left=duration-elapsed;
-  const length=leg.length ?? leg.path.at(-1)[0], cruise=length/(duration-ramp);
+  const length=leg.length ?? pieces.at(-1).at(-1)[0], cruise=length/(duration-ramp);
   const at=elapsed<ramp ? cruise*elapsed*elapsed/(2*ramp)
     : left<ramp ? length-cruise*left*left/(2*ramp) : cruise*(elapsed-ramp/2);
   return {at,speed:3.6*cruise*Math.min(1,elapsed/ramp,left/ramp),display:leg,
-    coord:s=>extendedTrackPoint(leg.path,s)};
+    coord:boundedPieceCurve(pieces,at,0,length)};
 }
 
 function trainViewport() {
@@ -126,43 +267,19 @@ function usesSyntheticLeftOffset(meta) {
   return !(meta.directedTrack || meta.osmRouted || meta.trackAligned);
 }
 
-function geoDistM(a,b) {
-  const cosLat=Math.max(0.15,Math.cos(((a[1]+b[1])*0.5)*Math.PI/180));
-  return 111320*Math.hypot((b[0]-a[0])*cosLat,b[1]-a[1]);
-}
-
-function bearingDeltaDeg(a,b) {
-  const d=Math.abs(a-b)%360;
-  return d>180 ? 360-d : d;
-}
-
-// Evaluate a tangent chord at s without bridging across a disjoint track seam.
-function safeChord(pointAt,s,span,limit) {
-  const p=pointAt(s), a=pointAt(s+span), b=pointAt(s-span);
-  const fwdOk=geoDistM(p,a)<=limit, bwdOk=geoDistM(p,b)<=limit;
-  if (fwdOk && bwdOk) return [b,a,p];
-  if (fwdOk) return [p,a,p];
-  if (bwdOk) return [b,p,p];
-  return null;
-}
-
 function leftTrackCurve(pointAt,metaOrOffset=true) {
   const offset=typeof metaOrOffset==='number' ? metaOrOffset
     : usesSyntheticLeftOffset(typeof metaOrOffset==='object' ? metaOrOffset : null) && metaOrOffset ? railLeftOffsetMeters : 0;
   if (!offset) return pointAt;
   const halfWindow=60;
   return s=>{
-    let chord=safeChord(pointAt,s,halfWindow,Math.max(80,halfWindow*2.2));
-    if (!chord) return pointAt(s);
-    let [from,to,p]=chord;
+    const p=pointAt(s), a=pointAt(s+halfWindow), b=pointAt(s-halfWindow);
     const cosLat=Math.max(0.15,Math.cos(p[1]*Math.PI/180));
-    let tx=(to[0]-from[0])*cosLat, ty=to[1]-from[1];
+    let tx=(a[0]-b[0])*cosLat, ty=a[1]-b[1];
     let len=Math.hypot(tx,ty);
     if (len<1e-10) {
-      chord=safeChord(pointAt,s,15,40);
-      if (!chord) return p;
-      [from,to,p]=chord;
-      tx=(to[0]-from[0])*cosLat; ty=to[1]-from[1];
+      const a2=pointAt(s+15), b2=pointAt(s-15);
+      tx=(a2[0]-b2[0])*cosLat; ty=a2[1]-b2[1];
       len=Math.hypot(tx,ty);
     }
     if (len<1e-10) return p;
@@ -172,10 +289,8 @@ function leftTrackCurve(pointAt,metaOrOffset=true) {
 }
 
 function trackBearingAt(pointAt,s,span=30) {
-  const chord=safeChord(pointAt,s,span,Math.max(35,span*2.2));
-  if (!chord) return null;
-  const [from,to,p]=chord;
-  const dx=(to[0]-from[0])*Math.cos(p[1]*Math.PI/180), dy=to[1]-from[1];
+  const p=pointAt(s), a=pointAt(s+span), b=pointAt(s-span);
+  const dx=(a[0]-b[0])*Math.cos(p[1]*Math.PI/180), dy=a[1]-b[1];
   if (dx===0 && dy===0) return null;
   return Math.atan2(dx,dy)*180/Math.PI;
 }
@@ -214,63 +329,14 @@ function trainCarriages(head,at,pointAt,first=-Infinity,scale=1) {
   const cars=Math.max(5,Math.min(24,Math.round(desiredPx/stepPx)));
   const pitch=stepPx*metresPerPx;
   const tangentSpan=Math.max(12,pitch*0.45);
-  const jumpLimit=Math.max(30,pitch*2.2);
   const {id,day,state,parked,prefix,opacity}=head.properties;
-  let prevCoord=head.geometry.coordinates;
-  let prevBearing=head.properties.bearing;
-  let extrapolate=null;
-  const startExtrapolate=()=>{
-    const cosLat=Math.max(0.15,Math.cos(prevCoord[1]*Math.PI/180));
-    let dx,dy,bearing=prevBearing;
-    if (parts.length>=2) {
-      const ahead=parts[parts.length-2].geometry.coordinates;
-      dx=prevCoord[0]-ahead[0];
-      dy=prevCoord[1]-ahead[1];
-    } else {
-      const look=Math.max(12,pitch);
-      const ahead=pointAt(at+look);
-      if (geoDistM(prevCoord,ahead)<=Math.max(30,look*2.2)) {
-        dx=prevCoord[0]-ahead[0];
-        dy=prevCoord[1]-ahead[1];
-        if (dx || dy) bearing=Math.atan2(-dx*cosLat,-dy)*180/Math.PI;
-      } else {
-        const rad=(prevBearing ?? 0)*Math.PI/180;
-        dx=-Math.sin(rad)/(111320*cosLat);
-        dy=-Math.cos(rad)/111320;
-      }
-    }
-    const normM=111320*Math.hypot(dx*cosLat,dy);
-    if (normM<1e-6) return null;
-    const stepScale=pitch/normM;
-    return {stepLon:dx*stepScale,stepLat:dy*stepScale,bearing};
-  };
   for (let car=1;car<cars;car++) {
     const s=at-car*pitch;
     if (s<first) break;
-    let coord,bearing;
-    if (extrapolate) {
-      coord=[prevCoord[0]+extrapolate.stepLon,prevCoord[1]+extrapolate.stepLat];
-      bearing=extrapolate.bearing;
-    } else {
-      const candidate=pointAt(s);
-      const stepM=geoDistM(prevCoord,candidate);
-      const candBearing=trackBearingAt(pointAt,s,tangentSpan) ?? prevBearing;
-      const sharpFlip=pitch<=60 && Number.isFinite(prevBearing) && Number.isFinite(candBearing)
-        && bearingDeltaDeg(prevBearing,candBearing)>100;
-      if (stepM>jumpLimit || sharpFlip) {
-        extrapolate=startExtrapolate();
-        if (!extrapolate) break;
-        coord=[prevCoord[0]+extrapolate.stepLon,prevCoord[1]+extrapolate.stepLat];
-        bearing=extrapolate.bearing;
-      } else {
-        coord=candidate;
-        bearing=candBearing;
-      }
-    }
+    const coord=pointAt(s);
+    const bearing=trackBearingAt(pointAt,s,tangentSpan) ?? head.properties.bearing;
     parts.push({type:'Feature',geometry:{type:'Point',coordinates:coord},
       properties:{car,id,day,state,parked,bearing,prefix,opacity:opacity ?? 1}});
-    prevCoord=coord;
-    prevBearing=bearing;
   }
   return parts;
 }

@@ -548,7 +548,7 @@ class _RouteAssembler:
             else:
                 same_pos = (
                     abs(seg_ds[0] - out_ds[-1]) < 0.05
-                    and dist_m(out_coords[-1][0], out_coords[-1][1], seg_coords[0][0], seg_coords[0][1]) <= 25.0
+                    and dist_m(out_coords[-1][0], out_coords[-1][1], seg_coords[0][0], seg_coords[0][1]) <= 1.5
                 )
                 if same_pos:
                     base_idx = len(out_coords) - 1
