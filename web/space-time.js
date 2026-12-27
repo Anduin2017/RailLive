@@ -166,8 +166,10 @@ const spaceTime = (() => {
         if(v.prefetch) stats.speculative+=v.wire;
         if(!key.startsWith('g/')) {
           const deps=new Set();
-          for(const row of v.data)if(row[0]!==2)
-            for(const [id] of row[row[0]===0?4:8])deps.add(catalog.homes[id]);
+          for(const row of v.data) {
+            const refs=row[0]===0 ? row[4] : row[0]===1 ? row[8] : row[6]?.[1];
+            if(refs)for(const [id] of refs)deps.add(catalog.homes[id]);
+          }
           v.deps=[...deps];
           nextUpdate=0;
           refresh();
@@ -332,12 +334,13 @@ const spaceTime = (() => {
         const run={id,number,midnight,day:dates.get(serviceDay),start,end,destination};
         const sec=(time-midnight)/1000;
         let pieces=record.paths.get(row);
-        if(type!==2 && !pieces) {
-          pieces=pathOf(row[type===0?4:8],record.packs);
+        const refs=type===0 ? row[4] : type===1 ? row[8] : row[6]?.[1];
+        if(refs && !pieces) {
+          pieces=pathOf(refs,record.packs);
           record.paths.set(row,pieces);
         }
         if(type===0) {
-          if (!pieces.length) continue;
+          if (!pieces?.length) continue;
           if(fallback) {
             const at=peerDistance(row[3],sec);
             if(at==null || at<pieces[0][0][0] || at>pieces.at(-1).at(-1)[0])continue;
@@ -346,7 +349,7 @@ const spaceTime = (() => {
           runs.push({...run,curve:row[3],pieces,departures:row[5],arrivals:row[6],stops:row[7],
             directedTrack:Boolean(flags&1),osmRouted:Boolean(flags&2)});
         } else if(type===1) {
-          if (!pieces.length) continue;
+          if (!pieces?.length) continue;
           const flags=row[10]||0;
           const leg={...run,seq:row[3],start:row[4],end:row[5],kind:row[6],length:row[7],pieces,next:row[9],
             directedTrack:Boolean(flags&1),osmRouted:Boolean(flags&2)};
@@ -355,7 +358,12 @@ const spaceTime = (() => {
             if(!pose || pose.at<pieces[0][0][0] || pose.at>pieces.at(-1).at(-1)[0])continue;
           }
           display.push(leg);
-        } else stationCalls.push({...run,origin:row[3]===0,terminal:row[5]==='terminal',stop:row[4]});
+        } else {
+          const pose=row[6];
+          const flags=pose?.[2]||0;
+          stationCalls.push({...run,origin:row[3]===0,terminal:row[5]==='terminal',stop:row[4],
+            pose:pose && pieces?.length ? {at:pose[0],pieces,directedTrack:Boolean(flags&1),osmRouted:Boolean(flags&2)} : null});
+        }
         seen.add(instance);
       }
     }

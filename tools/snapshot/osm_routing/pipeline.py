@@ -40,6 +40,7 @@ from .geometry import (
     unpack_track_arrays,
 )
 from .graph import OsmRailGraph
+from .platform_dispatch import dispatch_hub_platforms
 from .station_splice import end_chord_bearing, splice_station_departure
 
 _SCHEMA_SQL = """
@@ -769,16 +770,29 @@ def build(
         out.executescript(_SCHEMA_SQL)
         shape_osm_count = shape_dir_count = 0
         shape_outputs = {}
+        shape_full_routes = {}
         for sid, (coords, ds, sc, legs, tier, planned) in shape_plans.items():
             ods, ocoords, ospans, olegs, dflag, oflag = assembler.assemble(coords, ds, sc, legs, planned, tier)
             shape_osm_count += oflag
             shape_dir_count += dflag
             shape_outputs[sid] = (ocoords, ospans, olegs)
+            shape_full_routes[sid] = (ods, ocoords, ospans, olegs, dflag, oflag)
             out.execute(
                 'INSERT INTO shape_routes VALUES(?,?,?,?,?,?)',
                 (sid, pack_track_arrays(ods, ocoords), pack_json_raw(ospans),
                  pack_json_raw(olegs) if olegs is not None else None, dflag, oflag),
             )
+        trip_overrides, dispatch_metrics = dispatch_hub_platforms(
+            graph, trains_db, relations_db, trip_class_map, shape_full_routes,
+        )
+        del shape_full_routes
+        for trip_key, (ods, ocoords, ospans, olegs, dflag, oflag) in trip_overrides.items():
+            out.execute(
+                'INSERT INTO shape_routes VALUES(?,?,?,?,?,?)',
+                (trip_key, pack_track_arrays(ods, ocoords), pack_json_raw(ospans),
+                 pack_json_raw(olegs) if olegs is not None else None, dflag, oflag),
+            )
+        del trip_overrides
         disp_osm_count = 0
         for trip, seq, coords, ds, sc, tier, planned in display_plans:
             ods, ocoords, ospans, _, dflag, oflag = assembler.assemble(coords, ds, sc, None, planned, tier)
@@ -819,6 +833,7 @@ def build(
             'throatSplicesApplied': assembler.throat_splices_applied,
             'platformArrivalPct': round(100.0 * assembler.platform_arrivals / max(1, assembler.chunk_ok), 2),
             'platformDeparturePct': round(100.0 * assembler.platform_departures / max(1, assembler.chunk_ok), 2),
+            **dispatch_metrics,
             'fallbackReasons': dict(assembler.chunk_fail_reasons.most_common()),
             'reversalSplits': reversal_splits,
             'totalKm': round(assembler.total_km, 1),
@@ -899,6 +914,25 @@ def _osm_routes_enabled() -> bool:
             return bool(row and row[0])
     except sqlite3.Error:
         return False
+
+
+@lru_cache(maxsize=1)
+def _dispatched_trip_keys() -> frozenset:
+    if not _osm_routes_enabled():
+        return frozenset()
+    with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
+        return frozenset(r[0] for r in db.execute("SELECT shape FROM shape_routes WHERE shape LIKE 'trip:%'"))
+
+
+def has_trip_route(trip: str) -> bool:
+    return bool(trip and f'trip:{trip}' in _dispatched_trip_keys())
+
+
+def load_trip_route(trip: str, shape: str):
+    """Return per-trip dispatched platform route when present, else shared shape route."""
+    if has_trip_route(trip):
+        return load_shape_route(f'trip:{trip}')
+    return load_shape_route(shape)
 
 
 @lru_cache(maxsize=256)

@@ -226,6 +226,92 @@ class OsmRoutingModularUnitTest(unittest.TestCase):
             self.assertLess(geometry.dist_m(spliced[0][0], spliced[0][1], *p(2000, -8.5)), 0.5)
             self.assertLess(geometry.dist_m(spliced[-1][0], spliced[-1][1], *p(4000, -2.5)), 0.5)
 
+    def test_virtual_platform_dispatcher_colors_overlapping_trains_and_skips_disjoint_days(self):
+        import sqlite3
+
+        with TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            arc = tdir / 'hub.ndjson.xz'
+            lat = 31.33
+            m_lon = 111320.0 * math.cos(math.radians(lat))
+            m_lat = 111320.0
+
+            def p(xm, ym):
+                return (120.60 + xm / m_lon, lat + ym / m_lat)
+
+            # Multi-platform eastbound corridor centered at x=2500m with TWO north platform tracks
+            # (y=+8.5m and y=+20.5m, flanking an island platform at y=+11..+18m).
+            main_n = [p(0, 2.5), p(1500, 2.5), p(1700, 2.5), p(3300, 2.5), p(3500, 2.5), p(5000, 2.5)]
+            main_s = [p(0, -2.5), p(5000, -2.5)]
+            plat_1 = [p(1700, 2.5), p(1950, 8.5), p(3050, 8.5), p(3300, 2.5)]
+            plat_2 = [p(1500, 2.5), p(1850, 20.5), p(3150, 20.5), p(3500, 2.5)]
+            island = [p(2200, 11.0), p(2800, 11.0), p(2800, 18.0), p(2200, 18.0), p(2200, 11.0)]
+
+            _write_archive(arc, [
+                ('rail', 0, {'type': 'HSR', 'service': 'main', 'speed': 350}, main_n),
+                ('rail', 0, {'type': 'HSR', 'service': 'main', 'speed': 350}, main_s),
+                ('rail', 0, {'type': 'YARD', 'service': 'siding', 'speed': 80}, plat_1),
+                ('rail', 0, {'type': 'YARD', 'service': 'siding', 'speed': 80}, plat_2),
+                ('platform', 1, {}, island),
+            ])
+            g = graph.OsmRailGraph(arc)
+
+            # Build minimal trains.sqlite & relations.sqlite with 3 trips sharing shape S1:
+            # - T1 & T2 overlap at HUB on 20261227 (12:10..12:14 vs 12:11..12:15) -> T2 MUST move to plat_2!
+            # - T3 overlaps in clock time (12:11..12:15) ONLY on 20261228 (disjoint day) -> T3 keeps base plat_1!
+            tr_db = tdir / 'trains.sqlite'
+            rel_db = tdir / 'relations.sqlite'
+            with sqlite3.connect(tr_db) as db:
+                db.executescript("""
+                    CREATE TABLE stops(id TEXT, name TEXT, lat REAL, lon REAL);
+                    CREATE TABLE dates(service TEXT, date TEXT, kind INTEGER);
+                    CREATE TABLE trips(id TEXT, number TEXT, service TEXT, shape TEXT);
+                    CREATE TABLE times(trip TEXT, station TEXT, seq INTEGER, arrival TEXT, departure TEXT);
+                """)
+                db.executemany('INSERT INTO stops VALUES(?,?,?,?)', [
+                    ('A', '始发', p(0, 0)[1], p(0, 0)[0]),
+                    ('HUB', '大站', p(2500, 0)[1], p(2500, 0)[0]),
+                    ('B', '终到', p(5000, 0)[1], p(5000, 0)[0]),
+                ])
+                db.executemany('INSERT INTO dates VALUES(?,?,1)', [('S_D1', '20261227'), ('S_D2', '20261228')])
+                db.executemany('INSERT INTO trips VALUES(?,?,?,?)', [
+                    ('T1', 'G1', 'S_D1', 'S1'),
+                    ('T2', 'G2', 'S_D1', 'S1'),
+                    ('T3', 'G3', 'S_D2', 'S1'),
+                ])
+                db.executemany('INSERT INTO times VALUES(?,?,?,?,?)', [
+                    ('T1', 'A', 1, '12:00:00', '12:00:00'), ('T1', 'HUB', 2, '12:10:00', '12:14:00'), ('T1', 'B', 3, '12:24:00', '12:24:00'),
+                    ('T2', 'A', 1, '12:01:00', '12:01:00'), ('T2', 'HUB', 2, '12:11:00', '12:15:00'), ('T2', 'B', 3, '12:25:00', '12:25:00'),
+                    ('T3', 'A', 1, '12:01:00', '12:01:00'), ('T3', 'HUB', 2, '12:11:00', '12:15:00'), ('T3', 'B', 3, '12:25:00', '12:25:00'),
+                ])
+            base_coords = [
+                p(0, 2.5), p(500, 2.5), p(1000, 2.5), p(1500, 2.5), p(1700, 2.5),
+                p(1950, 8.5), p(2500, 8.5), p(3050, 8.5),
+                p(3300, 2.5), p(3500, 2.5), p(4000, 2.5), p(4500, 2.5), p(5000, 2.5),
+            ]
+            base_ds = geometry.polyline_cum_m(base_coords)
+            stop_d = base_ds[6]
+            with sqlite3.connect(rel_db) as rdb:
+                rdb.execute('CREATE TABLE profiles(trip TEXT, anchors BLOB)')
+                ablob = geometry.pack_blob([0.0, round(stop_d, 2), round(base_ds[-1], 2)])
+                rdb.executemany('INSERT INTO profiles VALUES(?,?)', [('T1', ablob), ('T2', ablob), ('T3', ablob)])
+
+            base_spans = [[0, 6, 0.0, round(stop_d, 2), 3], [6, len(base_coords) - 1, round(stop_d, 2), round(base_ds[-1], 2), 3]]
+            overrides, metrics = ort.dispatch_hub_platforms(
+                g, tr_db, rel_db, {'T1': 'hsr_strict', 'T2': 'hsr_strict', 'T3': 'hsr_strict'},
+                {'S1': (base_ds, base_coords, base_spans, None, 1, 1)},
+            )
+            self.assertEqual(metrics['dispatchConflictsResolved'], 1, metrics)
+            self.assertEqual(list(overrides.keys()), ['trip:T2'], 'Only same-day overlapping T2 should be dispatched')
+            ods, ocoords, ospans, _, _, _ = overrides['trip:T2']
+            # T2 stop at stop_d must now sit on plat_2 (y = +20.5 m) with EXACT preserved stop mileage!
+            v_stop = min(range(len(ods)), key=lambda i: abs(ods[i] - stop_d))
+            self.assertAlmostEqual(ods[v_stop], stop_d, delta=0.1)
+            stop_y_m = (ocoords[v_stop][1] - lat) * m_lat
+            self.assertAlmostEqual(stop_y_m, 20.5, delta=0.8, msg=f'T2 expected on plat_2 y=20.5m, got {stop_y_m:.2f}m')
+            self.assertEqual(ospans[0][1], v_stop)
+            self.assertEqual(ospans[1][0], v_stop)
+
 
 if __name__ == '__main__':
     unittest.main()

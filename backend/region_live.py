@@ -9,7 +9,7 @@ from departure_paths import save_fallbacks
 from train_relations import unpack
 
 from index_rail_map import tile_coordinate
-from osm_route_tracks import FLAG_DIRECTED, FLAG_OSM_ROUTED, flags_for_range, load_display_route, load_shape_route
+from osm_route_tracks import FLAG_DIRECTED, FLAG_OSM_ROUTED, flags_for_range, load_display_route, load_trip_route
 from station_statistics import map_point
 from line_live import WINDOW, carriage_path, departure_anchors, indexed_profile, label_stops
 from train_relations import DAY, TRACKS, TIMETABLE, shape_path, timetable
@@ -152,7 +152,7 @@ def query_window(day, start, west, south, east, north):
                 continue
             t = start+offset*DAY
             curve, times, anchors = indexed_profile(trip)
-            routed = load_shape_route(shape)
+            routed = load_trip_route(trip, shape)
             if routed:
                 distances, coords, spans, *_ = routed
             else:

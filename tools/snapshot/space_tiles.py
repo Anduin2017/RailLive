@@ -18,7 +18,7 @@ import time
 
 from departure_paths import geographic
 from line_live import departure_anchors, indexed_profile, label_stops
-from osm_route_tracks import OSM_ROUTES, flags_for_range, load_display_route, load_shape_route
+from osm_route_tracks import OSM_ROUTES, flags_for_range, has_trip_route, load_display_route, load_shape_route
 from region_live import INDEX, DAY, WINDOW, board_windows, slice_window, station_locations, timetable, shape_path, unpack
 from train_relations import inferred_route
 
@@ -100,6 +100,21 @@ def _slice_refs(blocks, first_idx, last_idx):
         return refs_all[lo:hi]
     idx = min(len(refs_all) - 1, max(0, bisect_left(ends, first_idx)))
     return refs_all[idx:idx + 1]
+
+
+def _endpoint_pose(ds, blocks, spans, at, lookback=240.0, lookahead=60.0):
+    """Build a compact [at, refs, flags] pose for origin/terminal high-zoom platform dwell."""
+    if at is None or not ds:
+        return None
+    lo_d = max(ds[0], at - lookback)
+    hi_d = min(ds[-1], at + lookahead)
+    i0 = max(0, bisect_right(ds, lo_d) - 1)
+    i1 = min(len(ds) - 1, bisect_left(ds, hi_d) + 1)
+    refs = _slice_refs(blocks, i0, max(i0, i1))
+    if not refs:
+        return None
+    flags = flags_for_range(spans, lo_d, hi_d) if spans else 0
+    return [round(float(at), 2), refs, flags]
 
 
 class Compiler:
@@ -232,14 +247,16 @@ def build(output,step,bounds):
         sql='SELECT trip,offset,bucket,west,south,east,north FROM windows ORDER BY trip,offset,bucket'
         from itertools import groupby
         @lru_cache(maxsize=32)
-        def indexed_axis(shape):
-            routed=load_shape_route(shape)
+        def indexed_axis(route_key, fallback_shape):
+            routed=load_shape_route(route_key)
             if routed:
                 ds,coords,spans,*_=routed
                 return ds,coords,spans,compiler.axis(ds,coords,spans=spans)
-            ds,coords=shape_path(shape)
-            inferred=inferred_route(shape.split(':',1)[1])[1] if shape.startswith('inferred:') else None
+            ds,coords=shape_path(fallback_shape)
+            inferred=inferred_route(fallback_shape.split(':',1)[1])[1] if fallback_shape.startswith('inferred:') else None
             return ds,coords,None,compiler.axis(ds,coords,inferred_legs=inferred)
+        origin_poses={}
+        terminal_poses={}
         for trip,rows in groupby(source.execute(sql),lambda row:row[0]):
             num,service,shape,stops=runs[trip]
             axis=None
@@ -247,9 +264,18 @@ def build(output,step,bounds):
                 cells=list(compiler.cells((w-.04,s-.025,e+.04,n+.025)))
                 if not cells: continue
                 if axis is None:
-                    axis=indexed_axis(shape)
+                    route_key=f'trip:{trip}' if has_trip_route(trip) else shape
+                    axis=indexed_axis(route_key, shape)
                     curve,times,anchors=indexed_profile(trip)
                     places={dep:locations[code] for code,_,dep in stops}
+                    ds,coords,spans,blocks=axis
+                    if anchors:
+                        if anchors[0] is not None:
+                            pose=_endpoint_pose(ds,blocks,spans,anchors[0])
+                            if pose is not None: origin_poses[trip]=pose
+                        if anchors[-1] is not None:
+                            pose=_endpoint_pose(ds,blocks,spans,anchors[-1])
+                            if pose is not None: terminal_poses[trip]=pose
                 ds,coords,spans,blocks=axis
                 t=bucket+offset*DAY
                 samples,first,last=slice_window(curve,times,ds,coords,t)
@@ -285,6 +311,13 @@ def build(output,step,bounds):
                         spans=None
                     ds=[p[0] for p in path]
                     blocks=compiler.axis(ds,[p[1:] for p in path],spans=spans)
+                    trip_stops=runs[trip][3]
+                    if seq==0 and trip not in origin_poses:
+                        pose=_endpoint_pose(ds,blocks,spans,0.0)
+                        if pose is not None: origin_poses[trip]=pose
+                    if seq==len(trip_stops)-2 and trip not in terminal_poses:
+                        pose=_endpoint_pose(ds,blocks,spans,ds[-1])
+                        if pose is not None: terminal_poses[trip]=pose
                 t=bucket+offset*DAY
                 length=ds[-1]
                 ramp=min(60,(arr-dep)/4)
@@ -305,10 +338,17 @@ def build(output,step,bounds):
                 x,y=geographic(position) if position else gtfs
                 cells=list(compiler.cells((x,y,x,y)))
                 stop=[names[c],visible,end,c,position,gtfs]
+                pose=origin_poses.get(trip) if kind=='origin' else (terminal_poses.get(trip) if kind=='terminal' else None)
+                pose_refs=pose[1] if pose is not None else ()
                 for t in range(visible//WINDOW*WINDOW,end,WINDOW):
                     row=[2,trip,t//DAY,seq,stop]
-                    if kind=='terminal': row.append(kind)
-                    compiler.row(cells,t,row)
+                    if kind=='terminal':
+                        row.append('terminal')
+                    elif pose is not None:
+                        row.append(None)
+                    if pose is not None:
+                        row.append(pose)
+                    compiler.row(cells,t,row,pose_refs)
         occupancy,homes=compiler.finish()
         meta={trip:[num,service,stops[0][2],stops[-1][1],names[stops[-1][0]]] for trip,(num,service,_,stops) in runs.items()}
         base=min(min(days) for days in calendar.values())

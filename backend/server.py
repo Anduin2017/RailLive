@@ -499,8 +499,8 @@ class Handler(SimpleHTTPRequestHandler):
                 from train_relations import inferred_route
                 recovered = inferred_route(trip)
                 if recovered:
-                    from osm_route_tracks import load_shape_route
-                    routed = load_shape_route("inferred:" + trip)
+                    from osm_route_tracks import load_trip_route
+                    routed = load_trip_route(trip, "inferred:" + trip)
                     if routed:
                         _, coords, spans, legs, directed, osm_routed = routed
                         result["geometry"] = coords
@@ -517,8 +517,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return result
             result["motionLines"] = motion_lines(db, trip) if shape else []
             if shape:
-                from osm_route_tracks import load_shape_route
-                routed = load_shape_route(shape[0])
+                from osm_route_tracks import load_trip_route
+                routed = load_trip_route(trip, shape[0])
                 if routed:
                     _, coords, spans, _, directed, osm_routed = routed
                     result["geometry"] = coords

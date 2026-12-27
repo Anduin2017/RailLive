@@ -236,11 +236,34 @@ function trainMotionView(trip, host, runPicker) {
     clear();
     if (unsubscribeGps) unsubscribeGps();
   }
+  function endpointDwellSample(preDepart,postArrive) {
+    if (preDepart) {
+      const originAt=trip.matchedPath?.stops?.[0]?.at ?? null;
+      if (originAt!==null && model?.path?.pieces?.length) {
+        return {at:originAt,speed:0,legStart:originAt,legEnd:trip.matchedPath.stops[1]?.at ?? originAt,dwellKind:'origin'};
+      }
+      const firstLeg=trip.displayLegs?.find(l=>l.seq===0);
+      if (firstLeg) return {at:0,speed:0,dwellTrack:firstLeg,dwellKind:'origin',coord:s=>indexedTrackPoint(firstLeg.path,s).coord};
+    }
+    if (postArrive) {
+      const termIdx=calls.length-1;
+      const termAt=trip.matchedPath?.stops?.[termIdx]?.at ?? null;
+      if (termAt!==null && model?.path?.pieces?.length) {
+        return {at:termAt,speed:0,legStart:trip.matchedPath.stops[termIdx-1]?.at ?? termAt,legEnd:termAt,dwellKind:'terminal'};
+      }
+      const termLeg=trip.displayLegs?.find(l=>l.seq===termIdx-1);
+      if (termLeg) return {at:termLeg.path.at(-1)[0],speed:0,dwellTrack:termLeg,dwellKind:'terminal',coord:s=>indexedTrackPoint(termLeg.path,s).coord};
+    }
+    return null;
+  }
   function draw(updatePanel=true) {
     if (!run) return;
     if (!host.isConnected) { clear(); return; }
     const t=liveTimeline.time();
+    const zoom=map?.getZoom?.() ?? 0;
     const active=t>=run.start && t<run.end;
+    const preDepart=t>=run.start-originBoardSeconds*1000 && t<run.start;
+    const postArrive=t>=run.end && t<run.end+terminalBoardSeconds*1000;
     const sec=(t-run.serviceMidnight)/1000;
     const display=active && trip.displayLegs?.find(l=>l.start<=sec && sec<l.end);
     let sample=active && (display ? displayMotion(display,sec) : model?.state(sec));
@@ -253,6 +276,9 @@ function trainMotionView(trip, host, runPicker) {
         if (dwellLeg) sample={at:incoming ? dwellLeg.path.at(-1)[0] : 0,speed:0,dwellTrack:dwellLeg,
           coord:s=>indexedTrackPoint(dwellLeg.path,s).coord};
       }
+    }
+    if (!active && zoom>=parkedConsistMinZoom && (preDepart || postArrive)) {
+      sample=endpointDwellSample(preDepart,postArrive);
     }
     if (updatePanel) {
       const day=liveTimeline.iso(run.serviceMidnight).slice(0,10);
@@ -279,21 +305,25 @@ function trainMotionView(trip, host, runPicker) {
     markerSource=source;
     const {at}=sample;
     let baseCoord=sample.coord || boundedPieceCurve(model.path.pieces,at,sample.legStart ?? -Infinity,sample.legEnd ?? Infinity);
-    const prevStop=sample.leg ? calls.findLast(c=>c.depart!==null && c.depart<=sec) : null;
-    if (prevStop) baseCoord=platformExit(baseCoord,sample.legStart ?? sample.leg.sample(0).at,prevStop.mapPosition || (hasPosition(prevStop) && toMapCoordinates([prevStop.lon,prevStop.lat])),at);
-    const trackMeta=sample.display || model?.path?.flagsAt?.(at) || trip;
+    const prevStop=sample.leg ? calls.findLast(c=>c.depart!==null && c.depart<=sec)
+      : (sample.dwellKind==='origin' ? calls[0] : null);
+    if (prevStop) baseCoord=platformExit(baseCoord,sample.legStart ?? sample.leg?.sample(0).at ?? at,prevStop.mapPosition || (hasPosition(prevStop) && toMapCoordinates([prevStop.lon,prevStop.lat])),at);
+    const trackMeta=sample.display || sample.dwellTrack || model?.path?.flagsAt?.(at) || trip;
     const coord=leftTrackCurve(baseCoord,trackMeta);
     const seconds=Math.floor((t-run.serviceMidnight)/1000);
     const speedKmh=Math.round(sample.speed);
     const activeNumber=activeTrainNumber(trip, calls, seconds);
     const parked=!sample.leg && !sample.display;
-    const zoom=map.getZoom();
     const showParkedConsist=parked && zoom>=parkedConsistMinZoom;
     let caption=lastCaption;
     if (!caption || seconds!==captionSecond || speedKmh!==captionSpeed || activeNumber!==captionNumber || parked!==lastParked) {
-      const dwellStop=parked ? calls.find(c=>c.arrive!==null && c.depart!==null && c.arrive<=seconds && seconds<c.depart) : null;
+      const dwellStop=parked && !sample.dwellKind ? calls.find(c=>c.arrive!==null && c.depart!==null && c.arrive<=seconds && seconds<c.depart) : null;
       const next=calls.find((s,i)=>i>0 && s.arrive!==null && s.arrive>seconds);
-      if (dwellStop) {
+      if (sample.dwellKind==='origin' && calls[0]?.depart!==null) {
+        caption=activeNumber+'\n\u5f85\u59cb\u53d1 '+calls[0].name+' \u00b7 '+duration(calls[0].depart-seconds)+' \u540e\u5f00';
+      } else if (sample.dwellKind==='terminal' && calls.at(-1)?.arrive!==null) {
+        caption=activeNumber+'\n\u5df2\u7ec8\u5230 '+calls.at(-1).name+' \u00b7 '+duration(seconds-calls.at(-1).arrive);
+      } else if (dwellStop) {
         caption=activeNumber+'\n\u505c\u9760 '+dwellStop.name+' \u00b7 '+duration(dwellStop.depart-seconds)+' \u540e\u5f00';
       } else {
         caption=activeNumber+'\n'+speedKmh+' km/h';
@@ -311,9 +341,15 @@ function trainMotionView(trip, host, runPicker) {
     const nextStop=calls.find((s,i)=>i>0 && s.arrive!==null && s.arrive>sec);
     const departedSec=sample.display ? sample.display.start : (prevStop?.depart ?? calls[0]?.depart);
     const arrivingSec=sample.display ? sample.display.end : (nextStop?.arrive ?? calls.at(-1)?.arrive);
-    const keepOpaqueDep=!sample.display && zoom>=parkedConsistMinZoom && Boolean(prevStop && prevStop!==calls[0]);
-    const keepOpaqueArr=!sample.display && zoom>=parkedConsistMinZoom && Boolean(nextStop && nextStop!==calls.at(-1));
-    const opacity=parked ? 1 : stationFadeOpacity(sec,keepOpaqueDep ? -Infinity : departedSec,keepOpaqueArr ? Infinity : arrivingSec);
+    let opacity=1;
+    if (sample.dwellKind==='origin') {
+      opacity=stationFadeOpacity(sec,calls[0].depart-originBoardSeconds,Infinity);
+    } else if (sample.dwellKind==='terminal') {
+      const rem=calls.at(-1).arrive+terminalBoardSeconds-sec;
+      opacity=rem<terminalFadeSeconds ? Math.max(0,rem/terminalFadeSeconds) : 1;
+    } else if (!parked && zoom<parkedConsistMinZoom) {
+      opacity=stationFadeOpacity(sec,departedSec,arrivingSec);
+    }
     const zoomChanged=lastZoom!==zoom;
     if (!moved && caption===lastCaption && parked===lastParked && !zoomChanged && opacity===1) return;
     lastZoom=zoom;

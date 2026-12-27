@@ -526,6 +526,10 @@ def _verify_osm_routes_ground_truth(span_index_out: Path) -> dict:
                             zfolds.append((tbl, key, k, round(angle_diff(prev_b, b), 1), round(dm, 1)))
                         prev_b = b
 
+    trip_shape = {
+        tid: (f'trip:{tid}' if f'trip:{tid}' in shape_spans else shape)
+        for tid, shape in trip_shape.items()
+    }
     span_index_out.write_text(
         json.dumps(
             {'tripShape': trip_shape, 'shapeSpans': shape_spans, 'displaySpans': display_spans},

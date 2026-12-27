@@ -186,9 +186,7 @@ const regionLive = (() => {
     const bearing=trackBearingAt(coord,at,30) ?? fallbackBearing;
     const departedAt=departure ? Math.max(run.start,departure[0]) : run.start;
     const arrivingAt=Number.isFinite(nextArrival?.[0]) ? Math.min(run.end,nextArrival[0]) : run.end;
-    const keepOpaqueDep=zoom>=parkedConsistMinZoom && Boolean(departure && departure[0]>run.start);
-    const keepOpaqueArr=zoom>=parkedConsistMinZoom && Number.isFinite(nextArrival?.[0]) && nextArrival[0]<run.end;
-    const opacity=parked ? 1 : stationFadeOpacity(t,keepOpaqueDep ? -Infinity : departedAt,keepOpaqueArr ? Infinity : arrivingAt);
+    const opacity=parked || zoom>=parkedConsistMinZoom ? 1 : stationFadeOpacity(t,departedAt,arrivingAt);
     let speedKmh=null;
     if (!parked) {
       const a=peerDistance(run.curve,t-1), b=peerDistance(run.curve,t+1);
@@ -202,7 +200,46 @@ const regionLive = (() => {
           priority:Boolean(focus?.edges?.has(edgeKey(x,y,u,v)))}},
       at,
       coord,
+      dwellRank:0,
       dwellRemaining:activeStop ? Math.max(0,activeStop[2]-t) : Infinity
+    };
+  }
+  function locateStationCall(call,t) {
+    const [,visibleFrom,visibleUntil,,position,gtfs]=call.stop;
+    if (t<visibleFrom || t>=visibleUntil) return null;
+    const {at,pieces}=call.pose;
+    if (!pieces?.length) return null;
+    const legStart=call.origin ? at : -Infinity;
+    const legEnd=call.terminal ? at : Infinity;
+    const project=boundedPieceCurve(pieces,at,legStart,legEnd);
+    const baseCoord=call.origin ? platformExit(project,at,position || (gtfs && toMapCoordinates(gtfs)),at) : project;
+    const coord=leftTrackCurve(baseCoord,call.pose);
+    const coordinate=coord(at);
+    const activePiece=project.piece || pieces[0];
+    const {i}=samplePieceGeo(activePiece,at);
+    const [,x,y]=activePiece[i],[,u,v]=activePiece[Math.min(i+1,activePiece.length-1)];
+    const fallbackBearing=Math.atan2((u-x)*Math.cos(coordinate[1]*Math.PI/180),v-y)*180/Math.PI;
+    const bearing=trackBearingAt(coord,at,30) ?? fallbackBearing;
+    let opacity=1;
+    if (call.origin) {
+      opacity=stationFadeOpacity(t,visibleFrom,Infinity);
+    } else {
+      const rem=visibleUntil-t;
+      if (rem<terminalFadeSeconds) opacity=Math.max(0,rem/terminalFadeSeconds);
+    }
+    const clock=call.origin ? parkedClockText(Math.ceil(visibleUntil-t)) : parkedClockText(t-visibleFrom);
+    const prefixText=call.origin ? '\u5f85\u59cb\u53d1 \u00b7 ' : '\u5df2\u7ec8\u5230 \u00b7 ';
+    let label=call.number+'\n'+prefixText+clock;
+    if (trainLabels.destination && call.destination) label+='\n--> '+call.destination;
+    return {
+      feature:{type:'Feature',geometry:{type:'Point',coordinates:coordinate},
+        properties:{id:call.id,number:call.number,prefix:call.number[0],day:call.day,parked:true,parkedConsist:true,
+          bearing,opacity,speedKmh:0,label,fallback:!call.pose.osmRouted,
+          singleTrack:Boolean(call.pose.osmRouted && !call.pose.directedTrack),priority:false}},
+      at,
+      coord,
+      dwellRank:call.terminal ? 1 : 0,
+      dwellRemaining:call.terminal ? Math.max(0,t-visibleFrom) : Math.max(0,visibleUntil-t)
     };
   }
   function cluster(features, zoom) {
@@ -278,7 +315,6 @@ const regionLive = (() => {
         arrival:run.midnight+arrival*1000,until:run.midnight+until*1000});
       return true;
     }
-    if (zoom>=8 && boardSwitch.checked) for (const call of entry.stationCalls || []) addCall(call,call.stop);
     const displaying=new Set();
     for (const run of entry.display || []) {
       const sec=(time-run.midnight)/1000;
@@ -291,7 +327,7 @@ const regionLive = (() => {
       const coord=curve(pose.at);
       if (zoom>=8 && !inView(coord)) continue;
       const bearing=trackBearingAt(curve,pose.at,30) ?? 0;
-      const opacity=stationFadeOpacity(sec,run.start,run.end);
+      const opacity=zoom>=parkedConsistMinZoom ? 1 : stationFadeOpacity(sec,run.start,run.end);
       const head={type:'Feature',geometry:{type:'Point',coordinates:coord},properties:{
         id:run.id,day:run.day,number:run.number,prefix:run.number[0],parked:false,priority:false,bearing,opacity,
         fallback:!run.osmRouted,singleTrack:Boolean(run.osmRouted && !run.directedTrack),
@@ -300,7 +336,19 @@ const regionLive = (() => {
       features.push(head);
       paths.set(head,{at:pose.at,coord:curve});
     }
-    const parkedCandidates=[];
+    const parkedCandidates=[], seenParked=new Set();
+    if (zoom>=8) {
+      for (const call of entry.stationCalls || []) {
+        if (boardSwitch.checked) addCall(call,call.stop);
+        if (zoom<parkedConsistMinZoom || (!call.origin && !call.terminal) || !call.pose) continue;
+        const key=runKey(call.id,call.day);
+        if (displaying.has(key) || focus?.selected===key || seenParked.has(key)) continue;
+        const located=locateStationCall(call,(time-call.midnight)/1000);
+        if (!located || !inView(located.feature.geometry.coordinates)) continue;
+        seenParked.add(key);
+        parkedCandidates.push(located);
+      }
+    }
     for (const run of entry.runs) {
       const key=runKey(run.id,run.day);
       const inDwell=zoom>=8 && run.stops.some(stop=>addCall(run,stop));
@@ -310,14 +358,18 @@ const regionLive = (() => {
       if (!located) continue;
       if (zoom>=8 && !inView(located.feature.geometry.coordinates)) continue;
       if (located.feature.properties.parkedConsist) {
-        parkedCandidates.push(located);
+        if (!seenParked.has(key)) {
+          seenParked.add(key);
+          parkedCandidates.push(located);
+        }
       } else {
         features.push(located.feature);
         paths.set(located.feature,located);
       }
     }
     if (parkedCandidates.length) {
-      parkedCandidates.sort((left,right)=>(left.dwellRemaining-right.dwellRemaining) || left.feature.properties.id.localeCompare(right.feature.properties.id));
+      parkedCandidates.sort((left,right)=>(left.dwellRank-right.dwellRank) ||
+        (left.dwellRemaining-right.dwellRemaining) || left.feature.properties.id.localeCompare(right.feature.properties.id));
       const placed=focus?.parkedPose ? [focus.parkedPose] : [];
       for (const item of parkedCandidates) {
         const coord=item.feature.geometry.coordinates;

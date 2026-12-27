@@ -277,6 +277,14 @@ const physicalTrainLengthMeters=210;
 const parkedConsistMinZoom=14.5;
 const parkedSameTrackLateralM=3.6;
 const parkedSameTrackLongitudinalM=230;
+const originBoardSeconds=120;
+const terminalBoardSeconds=240;
+const terminalFadeSeconds=60;
+
+function parkedClockText(seconds) {
+  const sec=Math.max(0,Math.floor(seconds));
+  return String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');
+}
 
 // Prevent multiple parked consists from overlapping on the same platform track while
 // still allowing parallel adjacent tracks (>= 5 m apart) to show trains side by side.
