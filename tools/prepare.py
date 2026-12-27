@@ -35,6 +35,7 @@ def prepare(output, snapshot):
     public = output / 'public'
     shutil.copytree(ROOT / 'web', public, dirs_exist_ok=True)
     link('public/train-motion.js', output / 'train-motion.js')
+    link('public/geo.js', output / 'geo.js')
     for name in ('data', 'map', 'space-time'):
         link(snapshot / name, output / name)
     for name in ('map', 'data'):

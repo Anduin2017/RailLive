@@ -43,7 +43,7 @@ def main():
         totals['tileStationSeeds'] = len(seeds)
         totals['reachableReferencedIds'] = len(reachable)
         totals['discoveredIds'] = len(inventory)
-    with sqlite3.connect(DB) as db:
+    with closing(sqlite3.connect(DB)) as db:
         db.row_factory = sqlite3.Row
         coordinate_quality, reference = classify(db)
         assert source['coordinateReference']==reference and GRAPH.coordinate_quality==coordinate_quality

@@ -1,4 +1,5 @@
 """Compile the application's read-only detail views into portable CDN records."""
+import atexit
 from contextlib import closing
 from datetime import date
 from functools import lru_cache
@@ -138,6 +139,7 @@ def compact_display(legs):
 def connection():
     db = sqlite3.connect(DB.as_uri() + '?mode=ro', uri=True)
     db.row_factory = sqlite3.Row
+    atexit.register(db.close)
     return db
 
 

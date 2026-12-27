@@ -44,6 +44,24 @@ def is_fast_train_number(number, first_service_day=''):
     return is_emu_train_number(number, first_service_day)
 
 
+def plausible_leg_average_kmh(number, first_service_day='', is_ordinary=False):
+    """Physical station-to-station average speed ceiling used to reject 2x route detours.
+
+    China Railway conventional loco-hauled services top out at 160 km/h (Z/N/legacy T,
+    fastest real nonstop legs ~144 km/h) or 120 km/h (V/legacy K/numeric, real legs
+    <=128 km/h). Keeping a tight per-tier average cap stops inferred/basemap routing
+    from accepting 2x detours while never blocking genuine schedules.
+    """
+    lead = str(number or '')[:1].upper()
+    if lead and lead in emu_prefixes(first_service_day):
+        return 350.0
+    if is_ordinary or (lead and lead in conventional_prefixes(first_service_day)):
+        if lead in ('Z', 'N', 'T', 'Y'):
+            return 150.0
+        return 132.0
+    return 200.0
+
+
 def normalize_train_tier(train_class):
     """Map legacy or canonical tier names to 'hsr_strict', 'mixed_emu', or 'conv'."""
     if train_class in ('hsr', 'hsr_strict'):

@@ -1,5 +1,6 @@
 """Build the offline railway graph and verify candidate map labels against station geometry."""
 from collections import defaultdict
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import gzip
@@ -96,7 +97,7 @@ def main():
         del document['poi'][kid]
         del provenance['poi/'+kid]
     document['provenance'] = provenance
-    with sqlite3.connect(ROOT/'data/trains.sqlite') as db:
+    with closing(sqlite3.connect(ROOT/'data/trains.sqlite')) as db:
         document["coordinateQuality"],document["coordinateReference"] = classify(db)
         graph = RailwayGraph(document,db,json.loads((ROOT/'data/line-facts.json').read_text()))
     document['mapLinks'],document['mapCandidates'] = map_crosswalk(graph)

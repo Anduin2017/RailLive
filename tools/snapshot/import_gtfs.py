@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a searchable SQLite snapshot from the national railway GTFS feed."""
 from collections import defaultdict
+from contextlib import closing
 import csv
 import gzip
 import io
@@ -169,7 +170,7 @@ def main():
     target = DATA / "trains.sqlite"
     temp = target.with_suffix(".building")
     temp.unlink(missing_ok=True)
-    with zipfile.ZipFile(DATA / "output_gtfs.zip") as archive, sqlite3.connect(temp) as db:
+    with zipfile.ZipFile(DATA / "output_gtfs.zip") as archive, closing(sqlite3.connect(temp)) as db, db:
         db.executescript("""
             CREATE TABLE stops(id TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL);
             CREATE TABLE trips(id TEXT PRIMARY KEY, number TEXT COLLATE NOCASE, service TEXT, shape TEXT);
@@ -224,7 +225,6 @@ def main():
         meta["mappedTrips"] = db.execute("SELECT count(*) FROM trips JOIN shapes ON shape=shapes.id").fetchone()[0]
         db.execute("INSERT INTO metadata VALUES (?)", (json.dumps(meta, ensure_ascii=False),))
         print(json.dumps(meta, ensure_ascii=False))
-    db.close()
     temp.replace(target)
 
 

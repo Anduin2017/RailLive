@@ -1,5 +1,6 @@
 """Measure station axes, daily hub tiers, and unified precise station GeoJSON."""
 from collections import Counter, defaultdict
+from contextlib import closing
 from datetime import datetime, timedelta
 import gzip
 import hashlib
@@ -355,7 +356,7 @@ if __name__ == '__main__':
     from server import GRAPH, DB
     folder = ROOT/'map/station-symbols'
     folder.mkdir(exist_ok=True)
-    with sqlite3.connect(DB) as db:
+    with closing(sqlite3.connect(DB)) as db:
         days = build_sizes(GRAPH,db,folder)
         stations_fc, station_stats = build_stations_geojson(GRAPH, db, ROOT/'map/tiles/8')
     manifest = dict(axes=build_axes(GRAPH),days=days,

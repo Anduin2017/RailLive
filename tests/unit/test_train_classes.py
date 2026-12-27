@@ -1,4 +1,5 @@
 """Pure unit tests for China Railway train-class prefixes and timetable transitions."""
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import sys
@@ -65,21 +66,31 @@ class TrainClassesUnitTest(unittest.TestCase):
         self.assertEqual(tc.classify_train_tier('unlisted_T', 'T88', set(), set(), '20261228'), 'hsr_strict')
         self.assertEqual(tc.classify_train_tier('unlisted_T_pre', 'T88', set(), set(), '20261227'), 'conv')
 
-    def test_trip_first_days_handles_present_and_absent_dates_table(self):
-        empty_db = sqlite3.connect(':memory:')
-        self.assertEqual(tc.trip_first_days(empty_db), {})
-        empty_db.close()
+    def test_plausible_leg_average_kmh_tiers(self):
+        # EMU services stay high; loco-hauled conventional classes enforce physical ceilings to reject 2x detours.
+        self.assertEqual(tc.plausible_leg_average_kmh('G1211', '20261228'), 350.0)
+        self.assertEqual(tc.plausible_leg_average_kmh('T1', '20261228'), 350.0)
+        self.assertEqual(tc.plausible_leg_average_kmh('K5', '20261228'), 350.0)
+        self.assertEqual(tc.plausible_leg_average_kmh('Z104', '20261228', is_ordinary=True), 150.0)
+        self.assertEqual(tc.plausible_leg_average_kmh('N242', '20261228', is_ordinary=True), 150.0)
+        self.assertEqual(tc.plausible_leg_average_kmh('T18', '20261120', is_ordinary=True), 150.0)
+        self.assertEqual(tc.plausible_leg_average_kmh('V644', '20261228', is_ordinary=True), 132.0)
+        self.assertEqual(tc.plausible_leg_average_kmh('K5', '20261120', is_ordinary=True), 132.0)
+        self.assertEqual(tc.plausible_leg_average_kmh('6001', '20261120', is_ordinary=True), 132.0)
 
-        db = sqlite3.connect(':memory:')
-        db.executescript("""
-            CREATE TABLE trips(id TEXT, service TEXT);
-            CREATE TABLE dates(service TEXT, date TEXT, kind INTEGER);
-            INSERT INTO trips VALUES ('t1', 's1'), ('t2', 's2');
-            INSERT INTO dates VALUES ('s1', '20261228', 1), ('s1', '20261229', 1), ('s1', '20261227', 2);
-            INSERT INTO dates VALUES ('s2', '20261125', 1);
-        """)
-        self.assertEqual(tc.trip_first_days(db), {'t1': '20261228', 't2': '20261125'})
-        db.close()
+    def test_trip_first_days_handles_present_and_absent_dates_table(self):
+        with closing(sqlite3.connect(':memory:')) as empty_db:
+            self.assertEqual(tc.trip_first_days(empty_db), {})
+
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.executescript("""
+                CREATE TABLE trips(id TEXT, service TEXT);
+                CREATE TABLE dates(service TEXT, date TEXT, kind INTEGER);
+                INSERT INTO trips VALUES ('t1', 's1'), ('t2', 's2');
+                INSERT INTO dates VALUES ('s1', '20261228', 1), ('s1', '20261229', 1), ('s1', '20261227', 2);
+                INSERT INTO dates VALUES ('s2', '20261125', 1);
+            """)
+            self.assertEqual(tc.trip_first_days(db), {'t1': '20261228', 't2': '20261125'})
 
 
 if __name__ == '__main__':

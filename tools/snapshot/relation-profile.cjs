@@ -1,29 +1,18 @@
 // Build compact time/distance samples from the same function used by the map.
 const fs = require('node:fs');
+const path = require('node:path');
 const readline = require('node:readline');
 const vm = require('node:vm');
+const geoCandidates = [
+  path.join(__dirname, 'geo.js'),
+  path.join(__dirname, '../../web/geo.js'),
+];
+const geoPath = geoCandidates.find(p => fs.existsSync(p));
+const {fromMapCoordinates} = require(geoPath);
 const env = {
   timetableSeconds: value => value ? value.split(':').reduce((n, x) => n * 60 + Number(x), 0) : null,
   hasPosition: stop => Number.isFinite(stop.lon) && Number.isFinite(stop.lat) && (!stop.coordinateQuality || stop.coordinateQuality === 'reference'),
-  fromMapCoordinates: (x,y) => {
-    const a=1.016121734,b=-0.000001181,c=0.000002243,d=1.012303160;
-    const dx=x+5.130512189, dy=y-1.104685380, det=a*d-b*c;
-    const lon=(d*dx-b*dy)/det, lat=(a*dy-c*dx)/det;
-    if (lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271) return [lon, lat];
-    const axis=6378245.0, ee=0.006693421622965943, px=lon-105.0, py=lat-35.0;
-    let dlat=-100.0+2.0*px+3.0*py+0.2*py*py+0.1*px*py+0.2*Math.sqrt(Math.abs(px));
-    dlat+=(20.0*Math.sin(6.0*px*Math.PI)+20.0*Math.sin(2.0*px*Math.PI))*2.0/3.0;
-    dlat+=(20.0*Math.sin(py*Math.PI)+40.0*Math.sin(py/3.0*Math.PI))*2.0/3.0;
-    dlat+=(160.0*Math.sin(py/12.0*Math.PI)+320.0*Math.sin(py*Math.PI/30.0))*2.0/3.0;
-    let dlon=300.0+px+2.0*py+0.1*px*px+0.1*px*py+0.1*Math.sqrt(Math.abs(px));
-    dlon+=(20.0*Math.sin(6.0*px*Math.PI)+20.0*Math.sin(2.0*px*Math.PI))*2.0/3.0;
-    dlon+=(20.0*Math.sin(px*Math.PI)+40.0*Math.sin(px/3.0*Math.PI))*2.0/3.0;
-    dlon+=(150.0*Math.sin(px/12.0*Math.PI)+300.0*Math.sin(px/30.0*Math.PI))*2.0/3.0;
-    const rad=lat*Math.PI/180.0, magic=1.0-ee*Math.sin(rad)**2, sqrtm=Math.sqrt(magic);
-    dlat=(dlat*180.0)/((axis*(1.0-ee))/(magic*sqrtm)*Math.PI);
-    dlon=(dlon*180.0)/(axis/sqrtm*Math.cos(rad)*Math.PI);
-    return [lon+dlon, lat+dlat];
-  }
+  fromMapCoordinates,
 };
 vm.runInNewContext(fs.readFileSync(__dirname+'/train-motion.js','utf8'),env);
 (async () => {

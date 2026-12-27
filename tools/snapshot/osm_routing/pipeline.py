@@ -5,7 +5,6 @@ import argparse
 import collections
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing
-from functools import lru_cache
 import gzip
 import hashlib
 import json
@@ -15,7 +14,6 @@ from pathlib import Path
 import shutil
 import sqlite3
 import ssl
-import subprocess
 import time
 from typing import Dict, List, Optional, Sequence, Tuple
 import urllib.request
@@ -37,11 +35,22 @@ from .geometry import (
     reparameterize_chunk_with_stops,
     unpack_blob,
     unpack_json_raw,
-    unpack_track_arrays,
 )
 from .diagram_lines import compute_diagram_exclusions
 from .graph import OsmRailGraph
+from .metrics import _build_osm_trip_metrics, _compute_metrics_batch  # noqa: F401
 from .platform_dispatch import _build_rev_turn_adj, dispatch_hub_platforms
+from .runtime import (  # noqa: F401
+    _dispatched_trip_keys,
+    _osm_routes_enabled,
+    flags_for_range,
+    has_trip_route,
+    load_diagram_exclusions,
+    load_display_route,
+    load_osm_route_summary,
+    load_shape_route,
+    load_trip_route,
+)
 from .seam_stitch import stitch_display_seams, stitch_shape_internal_seams
 from .station_splice import end_chord_bearing, splice_station_departure
 
@@ -62,56 +71,6 @@ _SCHEMA_SQL = """
     CREATE TABLE diagram_exclusions(
         line_name TEXT PRIMARY KEY, json TEXT
     );
-"""
-
-_METRICS_NODE_SCRIPT = r"""
-const fs = require('node:fs');
-const readline = require('node:readline');
-const vm = require('node:vm');
-const env = {
-  timetableSeconds: value => value ? value.split(':').reduce((n, x) => n * 60 + Number(x), 0) : null,
-  hasPosition: stop => Number.isFinite(stop.lon) && Number.isFinite(stop.lat) && (!stop.coordinateQuality || stop.coordinateQuality === 'reference'),
-  fromMapCoordinates: (x,y) => {
-    const a=1.016121734,b=-0.000001181,c=0.000002243,d=1.012303160;
-    const dx=x+5.130512189, dy=y-1.104685380, det=a*d-b*c;
-    const lon=(d*dx-b*dy)/det, lat=(a*dy-c*dx)/det;
-    if (lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271) return [lon, lat];
-    const axis=6378245.0, ee=0.006693421622965943, px=lon-105.0, py=lat-35.0;
-    let dlat=-100.0+2.0*px+3.0*py+0.2*py*py+0.1*px*py+0.2*Math.sqrt(Math.abs(px));
-    dlat+=(20.0*Math.sin(6.0*px*Math.PI)+20.0*Math.sin(2.0*px*Math.PI))*2.0/3.0;
-    dlat+=(20.0*Math.sin(py*Math.PI)+40.0*Math.sin(py/3.0*Math.PI))*2.0/3.0;
-    dlat+=(160.0*Math.sin(py/12.0*Math.PI)+320.0*Math.sin(py*Math.PI/30.0))*2.0/3.0;
-    let dlon=300.0+px+2.0*py+0.1*px*px+0.1*px*py+0.1*Math.sqrt(Math.abs(px));
-    dlon+=(20.0*Math.sin(6.0*px*Math.PI)+20.0*Math.sin(2.0*px*Math.PI))*2.0/3.0;
-    dlon+=(20.0*Math.sin(px*Math.PI)+40.0*Math.sin(px/3.0*Math.PI))*2.0/3.0;
-    dlon+=(150.0*Math.sin(px/12.0*Math.PI)+300.0*Math.sin(px*Math.PI/30.0))*2.0/3.0;
-    const rad=lat*Math.PI/180.0, magic=1.0-ee*Math.sin(rad)**2, sqrtm=Math.sqrt(magic);
-    dlat=(dlat*180.0)/((axis*(1.0-ee))/(magic*sqrtm)*Math.PI);
-    dlon=(dlon*180.0)/(axis/sqrtm*Math.cos(rad)*Math.PI);
-    return [lon+dlon, lat+dlat];
-  }
-};
-vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), env);
-(async () => {
-  for await (const row of readline.createInterface({input: process.stdin})) {
-    const trip = JSON.parse(row);
-    trip.matchedPath = env.matchTrainPath(trip);
-    const model = env.makeTrainMotion(trip);
-    if (!model || model.reason) {
-      process.stdout.write(JSON.stringify([trip.id, []]) + '\n');
-      continue;
-    }
-    const legMetrics = [];
-    for (const [i, s] of trip.matchedPath.stops.entries()) {
-      const next = trip.matchedPath.stops[i + 1];
-      if (!next || next.arrival <= s.departure) continue;
-      const mid = model.state((s.departure + next.arrival) / 2);
-      if (!mid?.leg) continue;
-      legMetrics.push([i, mid.leg.distance, mid.leg.peakKmh]);
-    }
-    process.stdout.write(JSON.stringify([trip.id, legMetrics]) + '\n');
-  }
-})();
 """
 
 _WORKER_GRAPH: Optional[OsmRailGraph] = None
@@ -193,95 +152,6 @@ def _write_disabled_db(target: Path, signature: str, cache_key: str) -> None:
         out.execute('INSERT INTO summary VALUES(?)', (json.dumps({'enabled': False}),))
         out.commit()
     tmp.replace(target)
-
-
-def _compute_metrics_batch(args):
-    motion_js, payload_lines = args
-    proc = subprocess.run(
-        ['node', '-e', _METRICS_NODE_SCRIPT, str(motion_js)],
-        input='\n'.join(payload_lines) + '\n',
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return [json.loads(line) for line in proc.stdout.splitlines() if line]
-
-
-def _build_osm_trip_metrics(
-    trains_db: Path,
-    region_db: Path,
-    shape_outputs: dict,
-    workers: int,
-) -> List[Tuple[str, float, float, int]]:
-    """Recompute catalog trip_metrics against OSM-routed geometries for exact browser parity."""
-    motion_js = ROOT / 'train-motion.js'
-    if not motion_js.is_file():
-        return []
-    from departure_paths import trip_first_days
-    from line_live import indexed_profile
-    from server import load_trip_stops, motion_lines
-    from train_relations import timetable
-
-    runs, _, _ = timetable()
-    display_metrics: Dict[Tuple[str, int], Tuple[float, float]] = {}
-    with closing(sqlite3.connect(region_db)) as rgdb:
-        for trip, seq, start, end, blob in rgdb.execute('SELECT trip,seq,start,end,path FROM display_legs'):
-            metres = unpack_blob(blob)[-1][0]
-            duration = end - start
-            ramp = min(60, duration / 4)
-            display_metrics[(trip, seq)] = (metres, 3.6 * metres / (duration - ramp))
-
-    payloads: List[str] = []
-    with closing(sqlite3.connect(trains_db)) as tdb:
-        tdb.row_factory = sqlite3.Row
-        first_days = trip_first_days(tdb)
-        for trip, (number, _, shape, _) in runs.items():
-            if not shape or shape not in shape_outputs:
-                continue
-            coords, spans, legs = shape_outputs[shape]
-            stops, _ = load_trip_stops(tdb, trip, number)
-            if len(coords) < 2 or len(stops) < 2:
-                continue
-            _, _, anchors = indexed_profile(trip)
-            rec = {
-                'id': trip,
-                'number': number,
-                'firstDay': first_days.get(trip, ''),
-                'geometry': coords,
-                'trackSpans': spans,
-                'inferredLegs': legs,
-                'stops': stops,
-                'motionLines': motion_lines(tdb, trip),
-            }
-            if len(anchors) == len(stops) and any(a is not None for a in anchors):
-                rec['stopDistances'] = anchors
-            payloads.append(json.dumps(rec, separators=(',', ':')))
-
-    leg_metrics: Dict[Tuple[str, int], Tuple[float, float]] = {}
-    if payloads:
-        node_workers = max(1, min(8, workers))
-        chunk_size = max(1, (len(payloads) + node_workers * 4 - 1) // (node_workers * 4))
-        batches = [(motion_js, payloads[i:i + chunk_size]) for i in range(0, len(payloads), chunk_size)]
-        if node_workers > 1 and len(batches) > 1:
-            with ProcessPoolExecutor(max_workers=node_workers) as ex:
-                for batch_res in ex.map(_compute_metrics_batch, batches):
-                    for tid, legs in batch_res:
-                        for seq, dist, peak in legs:
-                            leg_metrics[(tid, seq)] = (dist, peak)
-        else:
-            for batch in batches:
-                for tid, legs in _compute_metrics_batch(batch):
-                    for seq, dist, peak in legs:
-                        leg_metrics[(tid, seq)] = (dist, peak)
-
-    leg_metrics.update(display_metrics)
-    rows: List[Tuple[str, float, float, int]] = []
-    for trip, (_, _, _, stops) in runs.items():
-        legs = [leg_metrics.get((trip, seq)) for seq in range(len(stops) - 1)]
-        if legs and all(legs):
-            fastest = max(range(len(legs)), key=lambda seq: legs[seq][1])
-            rows.append((trip, sum(distance for distance, _ in legs) / 1000.0, legs[fastest][1], fastest))
-    return rows
 
 
 def compute_cache_key(manifest_path: Path, relations_db: Path, region_db: Path) -> Tuple[str, str]:
@@ -936,125 +806,6 @@ def build(
         print(f'[OSM Route] Warning: could not write route cache ({exc})', flush=True)
 
     print(f'[OSM Route] Done: {json.dumps(summary, ensure_ascii=False)}', flush=True)
-
-
-def flags_for_range(spans: Sequence[Sequence], d_start: float, d_end: float) -> int:
-    """Weighted dominant track flags bitmask across distance range [d_start, d_end]."""
-    if not spans:
-        return 0
-    if d_end <= d_start:
-        for _, _, a, b, flg in spans:
-            if a <= d_start <= b:
-                return int(flg)
-        return int(spans[-1][4])
-    tot = osm_w = dir_w = 0.0
-    for _, _, a, b, flg in spans:
-        ov = min(d_end, b) - max(d_start, a)
-        if ov <= 0.0:
-            continue
-        tot += ov
-        if flg & FLAG_OSM_ROUTED:
-            osm_w += ov
-        if flg & FLAG_DIRECTED:
-            dir_w += ov
-    if tot <= 0.0:
-        return int(spans[0][4])
-    out = 0
-    if osm_w / tot >= 0.5:
-        out |= FLAG_OSM_ROUTED
-    if dir_w / tot >= 0.5:
-        out |= FLAG_DIRECTED
-    return out
-
-
-@lru_cache(maxsize=1)
-def _osm_routes_enabled() -> bool:
-    if not OSM_ROUTES.is_file():
-        return False
-    try:
-        with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
-            row = db.execute('SELECT enabled FROM meta').fetchone()
-            return bool(row and row[0])
-    except sqlite3.Error:
-        return False
-
-
-@lru_cache(maxsize=1)
-def _dispatched_trip_keys() -> frozenset:
-    if not _osm_routes_enabled():
-        return frozenset()
-    with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
-        return frozenset(r[0] for r in db.execute("SELECT shape FROM shape_routes WHERE shape LIKE 'trip:%'"))
-
-
-def has_trip_route(trip: str) -> bool:
-    return bool(trip and f'trip:{trip}' in _dispatched_trip_keys())
-
-
-def load_trip_route(trip: str, shape: str):
-    """Return per-trip dispatched platform route when present, else shared shape route."""
-    if has_trip_route(trip):
-        return load_shape_route(f'trip:{trip}')
-    return load_shape_route(shape)
-
-
-@lru_cache(maxsize=256)
-def load_shape_route(shape: str):
-    """Return (ds, coords, spans, inferred_legs, directed, osm_routed) or None."""
-    if not shape or not _osm_routes_enabled():
-        return None
-    with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
-        row = db.execute(
-            'SELECT track, spans, inferred_legs, directed, osm_routed FROM shape_routes WHERE shape=?',
-            (shape,),
-        ).fetchone()
-    if not row:
-        return None
-    ds, coords = unpack_track_arrays(row[0])
-    return (
-        ds, coords, unpack_json_raw(row[1]),
-        unpack_json_raw(row[2]) if row[2] is not None else None,
-        bool(row[3]), bool(row[4]),
-    )
-
-
-@lru_cache(maxsize=256)
-def load_display_route(trip: str, seq: int):
-    """Return (path, spans, directed, osm_routed) or None."""
-    if not _osm_routes_enabled():
-        return None
-    with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
-        row = db.execute(
-            'SELECT track, spans, directed, osm_routed FROM display_routes WHERE trip=? AND seq=?',
-            (trip, seq),
-        ).fetchone()
-    if not row:
-        return None
-    ds, coords = unpack_track_arrays(row[0])
-    path = [[d, pt[0], pt[1]] for d, pt in zip(ds, coords)]
-    return path, unpack_json_raw(row[1]), bool(row[2]), bool(row[3])
-
-
-@lru_cache(maxsize=1)
-def load_osm_route_summary():
-    if not _osm_routes_enabled():
-        return None
-    with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
-        row = db.execute('SELECT json FROM summary').fetchone()
-        return json.loads(row[0]) if row else None
-
-
-@lru_cache(maxsize=512)
-def load_diagram_exclusions(line_name: str) -> Optional[Dict[str, List[int]]]:
-    """Return {trip_id: [from_seq, ...]} of OSM-verified off-line legs for a canonical line name."""
-    if not line_name or not _osm_routes_enabled():
-        return None
-    try:
-        with closing(sqlite3.connect(f'{OSM_ROUTES.as_uri()}?mode=ro', uri=True)) as db:
-            row = db.execute('SELECT json FROM diagram_exclusions WHERE line_name=?', (line_name,)).fetchone()
-            return json.loads(row[0]) if row else None
-    except sqlite3.Error:
-        return None
 
 
 def main():

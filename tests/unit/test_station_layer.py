@@ -1,4 +1,5 @@
 """Unit tests for the unified precise station GeoJSON layer and retired railway POI tiles."""
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import sys
@@ -178,31 +179,31 @@ class UnifiedStationLayerTest(unittest.TestCase):
             )
             (tiles_z8 / '206/110.pbf').write_bytes(tile)
 
-            db = sqlite3.connect(':memory:')
-            db.execute('CREATE TABLE stops (id TEXT, name TEXT, lon REAL, lat REAL)')
-            db.execute('CREATE TABLE times (trip TEXT, station TEXT)')
-            db.executemany(
-                'INSERT INTO stops VALUES (?, ?, ?, ?)',
-                [
-                    ('IZQ', '广州南', 113.264038, 22.991414),
-                    ('PYA', '番禺', 113.270213, 22.992464),
-                    ('NEW', '新建城际', 113.30, 23.02),
-                    ('IDL', '无车停靠站', 113.35, 23.05),
-                ],
-            )
-            db.executemany(
-                'INSERT INTO times VALUES (?, ?)',
-                [('T1', 'IZQ')] * 10 + [('T2', 'PYA')] * 155 + [('T3', 'NEW')] * 12,
-            )
+            with closing(sqlite3.connect(':memory:')) as db:
+                db.execute('CREATE TABLE stops (id TEXT, name TEXT, lon REAL, lat REAL)')
+                db.execute('CREATE TABLE times (trip TEXT, station TEXT)')
+                db.executemany(
+                    'INSERT INTO stops VALUES (?, ?, ?, ?)',
+                    [
+                        ('IZQ', '广州南', 113.264038, 22.991414),
+                        ('PYA', '番禺', 113.270213, 22.992464),
+                        ('NEW', '新建城际', 113.30, 23.02),
+                        ('IDL', '无车停靠站', 113.35, 23.05),
+                    ],
+                )
+                db.executemany(
+                    'INSERT INTO times VALUES (?, ?)',
+                    [('T1', 'IZQ')] * 10 + [('T2', 'PYA')] * 155 + [('T3', 'NEW')] * 12,
+                )
 
-            graph = _FakeGraph(
-                pois={
-                    'gzn_kid': {'geom': {'coordinates': [109.95479, 24.381405]}},
-                    'pya_kid': {'geom': {'coordinates': [109.961203, 24.382597]}},
-                },
-                kid_for={'IZQ': 'gzn_kid', 'PYA': 'pya_kid'},
-            )
-            fc, stats = station_symbols.build_stations_geojson(graph, db, tiles_z8)
+                graph = _FakeGraph(
+                    pois={
+                        'gzn_kid': {'geom': {'coordinates': [109.95479, 24.381405]}},
+                        'pya_kid': {'geom': {'coordinates': [109.961203, 24.382597]}},
+                    },
+                    kid_for={'IZQ': 'gzn_kid', 'PYA': 'pya_kid'},
+                )
+                fc, stats = station_symbols.build_stations_geojson(graph, db, tiles_z8)
             self.assertEqual(fc['type'], 'FeatureCollection')
             self.assertEqual(stats['hubs'], 1)
             self.assertEqual(stats['rescued'], 2)

@@ -1,4 +1,5 @@
 """Verify 2026-12-28 high-speed T (高T) and K (高K) train classification across Python and JS."""
+from contextlib import closing
 import json
 import sqlite3
 import subprocess
@@ -89,9 +90,9 @@ class Dec28TrainClassTest(unittest.TestCase):
         self.assertEqual(fast_prefixes('20261228'), frozenset('GTKDCS'))
 
     def test_high_speed_and_conventional_trip_sets(self):
-        db = _memory_timetable()
-        ordinary = conventional_trips(db)
-        hsr = high_speed_trips(db)
+        with closing(_memory_timetable()) as db:
+            ordinary = conventional_trips(db)
+            hsr = high_speed_trips(db)
 
         self.assertEqual(ordinary, {'old_t1', 'old_k5', 'nov_z16', 'nov_n3', 'nov_v5'})
         self.assertEqual(hsr, {'dec_g1', 'dec_t1', 'dec_k5', 'dec_d301'})
