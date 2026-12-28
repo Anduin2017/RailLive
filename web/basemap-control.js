@@ -3,7 +3,6 @@
 const blankPreference='rails.blankBasemap';
 let baseMode='map';
 try { if (localStorage.getItem(blankPreference)==='true') baseMode='blank'; } catch {}
-const railButton = document.querySelector('#rail-basemap');
 const satelliteButton = document.querySelector('#satellite-basemap');
 const fastButton = document.querySelector('#fast-basemap');
 const ormButton = document.querySelector('#orm-basemap');
@@ -13,21 +12,17 @@ function setupBasemaps(layers, scenerySource) {
   const status = document.querySelector('#basemap-status');
   const satelliteId = 'eox-sentinel-satellite';
   const scenery = layers.filter(layer=>layer.source==='scenery');
-  const railOptions = document.querySelector('#rail-basemap-options');
   const credit = document.querySelector('#orm-credit');
   const replacedTracks = layers.filter(layer => layer.source === 'rail-detail' ||
     ['rail','platform','subway','railcluster'].includes(layer['source-layer']));
   const previousVisibility = new Map();
   let stopOverlay;
   let ormLimited = false;
-  let loadingTimer, fallbackMode;
+  let loadingTimer, fallbackMode = 'map';
   let showingImagery = false;
 
   function syncButtons() {
-    const railwaySelected = baseMode==='map' || baseMode==='orm';
-    railButton.setAttribute('aria-pressed',railwaySelected);
-    railOptions.hidden = !railwaySelected;
-    for (const [mode,button] of [['map',fastButton],['satellite',satelliteButton],['blank',blankButton],['orm',ormButton]])
+    for (const [mode,button] of [['blank',blankButton],['map',fastButton],['orm',ormButton],['satellite',satelliteButton]])
       button.setAttribute('aria-pressed',mode===baseMode);
   }
 
@@ -104,10 +99,18 @@ function setupBasemaps(layers, scenerySource) {
   }
 
   function showOpenRailwayMap() {
-    if (baseMode!=='map') return;
+    if (baseMode==='orm') return;
     if (ormLimited) { setStatus('OpenRailwayMap 已限流，请稍后再试。'); return; }
     if (!navigator.onLine) { setStatus('OpenRailwayMap 需要联网。'); return; }
-    fallbackMode='map';
+    if (baseMode==='satellite') {
+      clearTimeout(loadingTimer);
+      showingImagery = false;
+      if (map.getLayer(satelliteId)) map.removeLayer(satelliteId);
+      if (map.getSource(satelliteId)) map.removeSource(satelliteId);
+      fallbackMode = fallbackMode === 'blank' ? 'blank' : 'map';
+    } else {
+      fallbackMode = baseMode;
+    }
     baseMode='orm';
     syncButtons();
     showScenery('map');
@@ -158,13 +161,10 @@ function setupBasemaps(layers, scenerySource) {
   window.addEventListener('offline', () => {
     if (baseMode==='satellite' || baseMode==='orm') showOffline(fallbackMode,'网络已断开，已恢复原底图。');
   });
-  railButton.onclick = () => {
-    if (baseMode!=='map' && baseMode!=='orm') showOffline('map');
-  };
   fastButton.onclick = () => showOffline('map');
   satelliteButton.onclick = showSatellite;
   ormButton.onclick = showOpenRailwayMap;
   blankButton.onclick = () => showOffline('blank');
-  railButton.disabled = satelliteButton.disabled = fastButton.disabled = ormButton.disabled = blankButton.disabled = false;
+  satelliteButton.disabled = fastButton.disabled = ormButton.disabled = blankButton.disabled = false;
   showOffline(baseMode);
 }

@@ -26,7 +26,7 @@ async def switch(ev, wait):
 
 async def restore(ev, wait):
     assert await ev("document.querySelector('#blank-basemap').getAttribute('aria-pressed')==='true' && !map.getSource('scenery')")
-    await ev("document.querySelector('#rail-basemap').click();void map.jumpTo({center:toMapCoordinates([120.62,31.32]),zoom:9})")
+    await ev("document.querySelector('#fast-basemap').click();void map.jumpTo({center:toMapCoordinates([120.62,31.32]),zoom:9})")
     await wait("map.loaded() && map.queryRenderedFeatures({layers:['water','waterway-river','highway-primary']}).length")
     print("Blank mode retained tracks and trains, requested only railway tiles, survived reload and restored map detail.")
 

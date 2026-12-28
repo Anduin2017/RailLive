@@ -18,13 +18,13 @@ async def check(ev, wait):
           Math.abs((map.getBearing()-head().properties.bearing+540)%360-180)<0.5;
         window.select1211=()=>{q('#query').value='G1211';q('#search').requestSubmit()};
         seek(10*3600+12*60);""")
-    assert await ev("!cam() && map.getMaxPitch()===60 && q('.basemap-switcher').children.length===3")
+    assert await ev("!cam() && map.getMaxPitch()===60 && q('.basemap-switcher').children.length===4")
     await ev("followView.autoFollow=true;select1211()")
     await wait("flat() && pressed(flat()) && !cam().hidden")
     assert await ev("map.getPitch()===0 && !pressed(cam()) && Math.abs(map.project(head().geometry.coordinates).y-map.getCanvas().clientHeight/3)<1")
     await ev("cam().click()")
     await wait("tracking() && sidebar.hidden && aboutPanel.hidden")
-    assert await ev("pressed(q('#rail-basemap')) && !pressed(flat()) && map.getZoom()===13")
+    assert await ev("pressed(q('#fast-basemap')) && !pressed(flat()) && map.getZoom()===13")
     # Across the Jinan stop this service turns from the eastbound line onto
     # the southbound main line. Check both arms and direct seeks in either order.
     angles=[]
@@ -56,8 +56,8 @@ async def check(ev, wait):
     assert await ev('map.getCenter().toArray()')!=start
     assert await ev("q('#live-clock').hidden && liveTimeline.playbackRate===-32")
     await ev("q('#live-toggle').click()")
-    await ev("q('[data-rate=\"0\"]').click();q('#rail-basemap').click()")
-    assert await ev("pressed(q('#rail-basemap')) && tracking()")
+    await ev("q('[data-rate=\"0\"]').click();q('#fast-basemap').click()")
+    assert await ev("pressed(q('#fast-basemap')) && tracking()")
     await ev("q('.mapboxgl-ctrl-zoom-in').click()")
     await wait("map.getZoom()===15 && !map.isZooming() && tracking()")
     await ev("sidebarToggle.click();flat().click()")
@@ -68,7 +68,7 @@ async def check(ev, wait):
     await ev("seek(13*3600+33*60)")
     await wait("cam().hidden && !pressed(cam()) && map.getPitch()===0")
     await ev("seek(10*3600+30*60);cam().click();clearMapSelection()")
-    assert await ev("!cam() && map.getPitch()===0 && pressed(q('#rail-basemap'))")
+    assert await ev("!cam() && map.getPitch()===0 && pressed(q('#fast-basemap'))")
     # This run has no primary shape. Its dwell between two reconstructed
     # legs must keep a camera target until the train leaves the platform.
     await ev("""followView.autoFollow=false;seek(14*3600+29*60);q('#query').value='C240';q('#search').requestSubmit()""")
@@ -79,7 +79,7 @@ async def check(ev, wait):
     await wait('tracking() && !head().properties.parked')
     await ev("q('#satellite-basemap').click()")
     assert await ev("tracking()")
-    await ev("q('#rail-basemap').click()")
+    await ev("q('#fast-basemap').click()")
     print('Phone follow, turn at Jinan, dwell, reverse and exit passed. Bearings:',angles)
 
 

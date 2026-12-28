@@ -119,15 +119,10 @@
   <div id="routing-debug-pill" class="routing-debug-pill" role="status" hidden></div>
   <div class="basemap-control">
     <div class="basemap-switcher" role="group" aria-label="地图视图">
-      <button id="rail-basemap" type="button" aria-pressed="true" aria-controls="rail-basemap-options" disabled>铁路</button>
-      <button id="satellite-basemap" type="button" aria-pressed="false" disabled>卫星</button>
-      <button id="blank-basemap" type="button" aria-pressed="false" disabled>空白</button>
-    </div>
-    <div id="rail-basemap-options">
-      <div class="basemap-switcher" role="group" aria-label="铁路底图">
-        <button id="fast-basemap" type="button" aria-pressed="true" title="离线高精度 OSM 铁路矢量瓦片（z=1..12），缩放流畅、支持离线。" disabled>快速</button>
-        <button id="orm-basemap" type="button" aria-pressed="false" title="数据来自OpenRailwayMap" disabled>精准</button>
-      </div>
+      <button id="blank-basemap" type="button" aria-pressed="false" title="仅保留铁路线与车站，省流量且清爽" disabled>简明</button>
+      <button id="fast-basemap" type="button" aria-pressed="true" title="离线高精度 OSM 铁路矢量瓦片（z=1..12），缩放流畅、支持离线" disabled>快速</button>
+      <button id="orm-basemap" type="button" aria-pressed="false" title="OpenRailwayMap 详图（需联网）" disabled>精准</button>
+      <button id="satellite-basemap" type="button" aria-pressed="false" title="Sentinel-2 无云卫星影像（需联网）" disabled>卫星</button>
     </div>
     <div id="orm-credit" hidden>数据 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · 样式 <a href="https://www.openrailwaymap.org/" target="_blank" rel="noopener">OpenRailwayMap</a> (<a href="https://creativecommons.org/licenses/by-sa/2.0/" target="_blank" rel="noopener">CC BY-SA 2.0</a>)</div>
     <div id="basemap-status" role="status" hidden></div>

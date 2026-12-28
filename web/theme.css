@@ -25,9 +25,12 @@
   color: #fff;
 }
 
-@media (max-width: 420px) {
+@media (max-width: 490px) {
   .map-panel-tools { left: 8px; gap: 2px; padding: 3px; }
-  .map-panel-tools button { width: 35px; height: 36px; }
+  .map-panel-tools button { width: 34px; height: 34px; }
+}
+@media (max-width: 380px) {
+  .map-panel-tools button { width: 32px; height: 34px; }
 }
 
 /* ======================== DARK THEME ======================== */
