@@ -81,6 +81,11 @@ const regionLive = (() => {
     }
   }
 
+  function setStatus(message='') {
+    status.hidden=!message;
+    if (status.textContent!==message) status.textContent=message;
+  }
+
   function reset(message='') {
     spaceTime.reset();
 
@@ -99,8 +104,7 @@ const regionLive = (() => {
     if (typeof theaterMode !== 'undefined') theaterMode.onTrainsUpdated(0);
     if (routingDebug && typeof window.updateRoutingDebugViewport === 'function') window.updateRoutingDebugViewport(null);
     if (typeof gpsLocate !== 'undefined') gpsLocate.onTrainsUpdated();
-    status.hidden=!message;
-    status.textContent=message;
+    setStatus(message);
   }
   const trainFilters={
     'region-heading':['any',['==','parked',false],['==','parkedConsist',true]],
@@ -327,8 +331,7 @@ const regionLive = (() => {
       return;
     }
     const zoom=map.getZoom(), b=bounds();
-    if (zoom<5.5 || b[2]-b[0]>18 || b[3]-b[1]>13) {reset('\u653e\u5927\u5730\u56fe\u53ef\u770b\u533a\u57df\u8f66\u6d41');return;}
-    status.hidden=false;
+    if (zoom<5.5 || b[2]-b[0]>18 || b[3]-b[1]>13) {reset('\u653e\u5927\u53ef\u770b\u8f66\u6d41');return;}
     const rate=liveTimeline.playbackRate;
     const canvas=map.getCanvas();
     const dx=96*(b[2]-b[0])/Math.max(1,canvas.clientWidth);
@@ -339,13 +342,12 @@ const regionLive = (() => {
     const view=[zoom,...b,focus?.selected,boardSwitch.checked,trailsOn].join('/');
     let loading='';
     if (!entry?.complete) {
-      loading=spaceTime.outdated ? '\u5730\u56fe\u6570\u636e\u5df2\u66f4\u65b0\uff0c\u8bf7\u5237\u65b0\u9875\u9762\u7ee7\u7eed\u64ad\u653e' : '\u6b63\u5728\u8bfb\u53d6\u672c\u65f6\u6bb5\u533a\u57df\u8f66\u6d41\u2026';
+      loading=spaceTime.outdated ? '\u5730\u56fe\u6570\u636e\u5df2\u66f4\u65b0\uff0c\u8bf7\u5237\u65b0' : '\u8bfb\u53d6\u4e2d\u2026';
       // During a handoff the old curves end at the five-minute boundary.
       // Publishing a partial frame here makes still-running trains disappear.
       if (completeFrame && completeFrame.view===view &&
           Math.abs(time-completeFrame.time)<300000) {
-        const holding=loading+'\uff08\u6682\u663e '+liveTimeline.iso(completeFrame.time).slice(11,19)+' \u7684\u4f4d\u7f6e\uff09';
-        if (status.textContent!==holding) status.textContent=holding;
+        setStatus(loading+'\uff08\u6682\u663e '+liveTimeline.iso(completeFrame.time).slice(11,19)+'\uff09');
         last='waiting';
         return;
       }
@@ -354,7 +356,7 @@ const regionLive = (() => {
         if (last!=='empty') src.setData(empty());
         if (badges.size) syncBadges(new Map(),time);
         last='empty';
-        if (status.textContent!==loading) status.textContent=loading;
+        setStatus(loading);
         return;
       }
     }
@@ -502,9 +504,8 @@ const regionLive = (() => {
     }
     if (typeof gpsLocate !== 'undefined') gpsLocate.onTrainsUpdated();
     if (entry.complete) completeFrame={view,time};
-    const cycleNote=entry.extended ? ' \u00b7 \u6309\u5feb\u7167\u672b\u671f\u56fe\u5b9a\u5468\u671f\u63a8\u6f14' : '';
-    const message=loading || (!entry.covered?'\u8be5\u65e5\u6ca1\u6709\u65f6\u523b\u8868\u8986\u76d6':(zoom<8?'\u533a\u57df\u8f66\u6d41 \u00b7 \u70b9\u51fb\u805a\u5408\u6570\u5b57\u653e\u5927':'\u533a\u57df\u8f66\u6d41 \u00b7 \u8f66\u8eab\u5c16\u7eb9\u6307\u5411\u884c\u8fdb\u65b9\u5411'+(boardSwitch.checked?'\uff0c\u25b2 \u5f85\u53d1\u5012\u8ba1\u65f6\uff0c\u25bc \u7ec8\u5230\u540e\u8ba1\u65f6':''))+cycleNote);
-    if (status.textContent!==message) status.textContent=message;
+    const message=loading || (!entry.covered ? '\u8be5\u65e5\u65e0\u65f6\u523b\u8868' : (entry.extended ? '\u6309\u5feb\u7167\u672b\u671f\u56fe\u5b9a\u5468\u671f\u63a8\u6f14' : ''));
+    setStatus(message);
   }
   function selectPoint(event) {
     if (!map.getLayer(layers[3])) return false;

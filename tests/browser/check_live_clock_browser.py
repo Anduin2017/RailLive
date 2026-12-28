@@ -30,7 +30,7 @@ async def check(ev, wait):
         await ev("clickRate(-1)")
         assert await ev(f"liveTimeline.playbackRate===-{rate}")
         if rate>32:
-            assert await ev(f"q('#live-speed').selectedOptions[0].textContent==='{rate}×（不推荐）'")
+            assert await ev(f"q('#live-speed').selectedOptions[0].textContent==='{rate}×'")
 
     await ev("clickRate(-1);resume()")
     assert await ev("following()")

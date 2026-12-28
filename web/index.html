@@ -164,6 +164,7 @@
       <p id="snapshot"><span class="loading-indicator" role="status">加载中</span></p>
       <h3>地图图例</h3>
       <div class="legend"><span><i class="hsr"></i>高速铁路</span><span><i class="fast-rail"></i>快速铁路</span><span><i class="regular"></i>普速铁路</span><span><i class="selected-rail"></i>所选线路</span><span><i class="selected"></i>所选车次径路</span></div>
+      <p class="meta">列车尖纹指向行进方向；站旁 ▲ 为待发倒计时，▼ 为终到后计时。</p>
       <h3 id="about-shortcuts">键盘快捷键</h3>
       <dl class="about-shortcuts">
         <dt><kbd>/</kbd></dt><dd>打开并聚焦搜索框</dd>
@@ -228,8 +229,8 @@
   <section id="live-clock" hidden aria-label="全局时间轴">
     <div class="live-heading">
       <strong>时间轴</strong>
-      <label>北京时间 <input type="date" id="live-date" aria-label="北京时间日期"></label>
-      <input type="time" step="1" id="live-time" aria-label="北京时间时分秒">
+      <input type="date" id="live-date" aria-label="北京时间日期" title="北京时间日期">
+      <input type="time" step="1" id="live-time" aria-label="北京时间时分秒" title="北京时间">
       <button id="live-theater-btn" type="button" aria-pressed="false" title="进入纯净观车剧场模式 (快捷键 F)">剧场</button>
       <button id="live-minimize" type="button" aria-label="最小化时间轴" title="最小化时间轴">−</button>
     </div>
@@ -237,8 +238,8 @@
     <div id="live-trip-bar" class="live-trip-bar" hidden>
       <span class="live-trip-summary"></span>
       <div class="live-trip-nav" role="group" aria-label="停站关键帧跳转">
-        <button id="live-stop-prev" type="button" class="live-stop-btn" title="跳至上一停靠站">‹ 上一站</button>
-        <button id="live-stop-next" type="button" class="live-stop-btn" title="跳至下一停靠站">下一站 ›</button>
+        <button id="live-stop-prev" type="button" class="live-stop-btn" title="跳至上一停靠站">‹ 上站</button>
+        <button id="live-stop-next" type="button" class="live-stop-btn" title="跳至下一停靠站">下站 ›</button>
       </div>
     </div>
     <div id="live-scrubber" class="live-scrubber">
@@ -269,8 +270,8 @@
       <span class="live-tick-wing live-tick-wing-r" title="次日 03:00">+3h</span>
     </div>
     <div class="live-playback">
-      <div role="group" aria-label="播放方向"><button type="button" data-rate="-1">◀ 倒放</button><button type="button" data-rate="0" title="空格：暂停或继续">暂停</button><button type="button" data-rate="1">正放 ▶</button></div>
-      <select id="live-speed" aria-label="播放速度"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option><option value="64">64×（不推荐）</option><option value="128">128×（不推荐）</option></select>
+      <div role="group" aria-label="播放方向"><button type="button" data-rate="-1" aria-label="倒放" title="倒放">◀</button><button type="button" data-rate="0" aria-label="暂停" title="空格：暂停或继续">❚❚</button><button type="button" data-rate="1" aria-label="正放" title="正放">▶</button></div>
+      <select id="live-speed" aria-label="播放速度"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option><option value="64">64×</option><option value="128">128×</option></select>
       <button id="live-now" type="button" aria-pressed="true" aria-label="LIVE 直播，跟随当前北京时间" title="以 1× 跟随当前北京时间">LIVE</button>
     </div>
   </section>

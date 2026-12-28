@@ -434,9 +434,9 @@ if (typeof document !== 'undefined') {
       } else {
         const parked = expanded.find(s => s.arrMs !== null && s.depMs !== null && s.arrMs <= timeMs && timeMs < s.depMs);
         if (parked) {
-          statusText = `停靠 ${parked.name} · ${iso(parked.depMs).slice(11, 16)} 开`;
+          statusText = `停靠 ${parked.name} ${iso(parked.depMs).slice(11, 16)}开`;
         } else if (nextKf) {
-          statusText = `下站 ${nextKf.name} · ${iso(nextKf.snapMs).slice(11, 16)}`;
+          statusText = `下站 ${nextKf.name} ${iso(nextKf.snapMs).slice(11, 16)}`;
         } else {
           statusText = `${totalStops} 站`;
         }
@@ -446,7 +446,7 @@ if (typeof document !== 'undefined') {
       lastBarSig = barSig;
       tripBar.hidden = false;
       if (tripSummaryEl) {
-        tripSummaryEl.textContent = `${currentTrip.label} · ${totalStops} 站 · ${statusText}`;
+        tripSummaryEl.textContent = `${currentTrip.label} · ${statusText}`;
       }
       if (prevStopBtn) {
         prevStopBtn.disabled = !prevKf;

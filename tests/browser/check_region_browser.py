@@ -70,7 +70,7 @@ async def check(ev,wait):
     await wait("feats().some(x=>x.properties.priority) && feats().some(x=>!x.properties.priority)")
     # Opposing directions along an identical physical segment share priority.
     assert await ev("regionLive.routeEdges([[1,2],[3,4]]).has([...regionLive.routeEdges([[3,4],[1,2]])][0])")
-    assert await ev("map.getZoom()===10 && !q('#region-status').hidden")
+    assert await ev("map.getZoom()===10 && q('#region-status').hidden")
     await wait("""(window.other=map.queryRenderedFeatures({layers:['region-heading']})
       .find(x=>!x.properties.car && !x.properties.priority && x.properties.number!=='G1211'))""")
     await ev("void map.fire('click',{originalEvent:{target:map.getCanvas()},point:map.project(other.geometry.coordinates),lngLat:map.unproject(map.project(other.geometry.coordinates))})")
