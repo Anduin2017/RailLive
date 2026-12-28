@@ -352,14 +352,14 @@ if (typeof document !== 'undefined') {
         case 'toggle-theater': {
           if (typeof theaterMode !== 'undefined') {
             const on = theaterMode.toggle();
-            if (!on) showToast('已退出观车剧场模式');
+            if (!on) showToast('已退出全屏观车模式');
           }
           break;
         }
         case 'exit-theater': {
           if (typeof theaterMode !== 'undefined') {
             theaterMode.setActive(false);
-            showToast('已退出观车剧场模式');
+            showToast('已退出全屏观车模式');
           }
           break;
         }
