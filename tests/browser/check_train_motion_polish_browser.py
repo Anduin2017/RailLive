@@ -158,12 +158,20 @@ async def check(ev, wait):
             byTrain.set(k, (byTrain.get(k) || 0) + 1);
         }
         const counts = [...byTrain.values()];
-        const hasParkedFeatures = feats.some(f => f.properties.parked === true);
+        const parked = feats.filter(f => f.properties.parked === true);
+        const orphanParked = parked.filter(f => f.properties.parkedConsist !== true);
         const iconOpacity = map.getPaintProperty('region-heading', 'icon-opacity');
-        return {trainCount: counts.length, minCars: Math.min(...counts), maxCars: Math.max(...counts), hasParkedFeatures, iconOpacity};
+        return {
+            trainCount: counts.length,
+            minCars: Math.min(...counts),
+            maxCars: Math.max(...counts),
+            parkedCount: parked.length,
+            orphanParkedCount: orphanParked.length,
+            iconOpacity,
+        };
     })()""")
     assert nj['trainCount'] >= 1 and nj['minCars'] >= 10, nj
-    assert nj['hasParkedFeatures'] is False, nj  # parked trains stay on dwell badges, no mid-station pileup
+    assert nj['orphanParkedCount'] == 0, nj  # high-zoom parked trains only render as structured consists on platform tracks
     assert nj['iconOpacity'] == ['coalesce', ['get', 'opacity'], 1], nj
     print("Phase-1 train motion polish verified OK:", consist, nj)
 

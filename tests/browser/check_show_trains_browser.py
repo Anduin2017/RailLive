@@ -45,7 +45,11 @@ async def persist_and_restore(ev, wait):
         assert await ev("document.querySelector('#map-show-trains').checked===false")
         await ev("""liveTimeline.jump(liveTimeline.midnight('2026-11-25')+13*3600000);
             void map.jumpTo({center:toMapCoordinates([120.62,31.32]),zoom:10});""")
-        await wait("map.loaded() && map.queryRenderedFeatures({layers:['rail_hsr2_zoomto11','rail_r2','rail_rr2']}).length")
+        await wait("""(() => {
+            const layers = ['osm_rail_hsr_low','osm_rail_r_low','osm_rail_rr_low','osm_rail_hsr_surface','osm_rail_r_surface','osm_rail_rr_surface']
+              .filter(id => map.getLayer(id));
+            return layers.length && map.queryRenderedFeatures({layers}).length;
+        })()""")
         await asyncio.sleep(0.4)
         assert await ev("!map.getSource('region-trains') && !map.getLayer('region-heading') && document.querySelectorAll('.dwell-marker').length===0")
         assert await ev("document.querySelector('#region-status').textContent==='已隐藏列车'")
