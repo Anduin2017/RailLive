@@ -679,6 +679,8 @@ if (typeof document !== 'undefined') {
       action(headerActions, '导出 PNG', exportPng, 'diagram-hdr-btn');
       const shareBtn = action(headerActions, '分享', async () => {
         const url = new URL(location.href);
+        const openedFromTrip = url.searchParams.has('train') || url.searchParams.has('trip');
+        for (const k of ['train', 'trip', 'station', 'q', 'spot']) url.searchParams.delete(k);
         url.searchParams.set('line', activeLine?.name || '');
         url.searchParams.set('diagram', '1');
         url.searchParams.set('date', dateStr);
@@ -687,8 +689,8 @@ if (typeof document !== 'undefined') {
           await navigator.clipboard?.writeText(url.href);
           copied = Boolean(navigator.clipboard);
         } catch {}
-        shareBtn.textContent = copied ? '已复制' : '已更新链接';
-        history.replaceState(null, '', url);
+        shareBtn.textContent = copied ? '已复制' : (openedFromTrip ? '复制失败' : '已更新链接');
+        if (!openedFromTrip) history.replaceState(null, '', url);
         setTimeout(() => { shareBtn.textContent = '分享'; }, 1600);
       }, 'diagram-hdr-btn');
       const closeBtn = action(header, '×', () => dialog.close(), 'catalog-close');

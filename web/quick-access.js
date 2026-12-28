@@ -157,14 +157,32 @@ if (typeof document !== 'undefined') {
       }
     }
 
-    function openItem(item) {
+    async function openItem(item) {
       if (!item) return;
+      const fallbackSearch = () => {
+        if (typeof search === 'function' && item.label) search(item.label);
+      };
       if (item.kind === 'train' && typeof showTrip === 'function') {
-        void showTrip(item.id);
+        try {
+          if (typeof get === 'function') await get('/api/trip/' + encodeURIComponent(item.id));
+          void showTrip(item.id);
+        } catch {
+          fallbackSearch();
+        }
       } else if (item.kind === 'station' && typeof showStation === 'function') {
-        void showStation(item.id);
+        try {
+          if (typeof get === 'function') await get('/api/station/' + encodeURIComponent(item.id));
+          void showStation(item.id);
+        } catch {
+          fallbackSearch();
+        }
       } else if (item.kind === 'line' && typeof showLine === 'function') {
-        void showLine(item.id);
+        try {
+          if (typeof get === 'function') await get('/api/line/' + encodeURIComponent(item.id));
+          void showLine(item.id);
+        } catch {
+          fallbackSearch();
+        }
       }
     }
 
@@ -267,7 +285,9 @@ if (typeof document !== 'undefined') {
     function isEditableTarget(target) {
       if (!(target instanceof Element)) return false;
       if (target.isContentEditable) return true;
-      return Boolean(target.closest('input, textarea, select, [role="textbox"]'));
+      return Boolean(target.closest(
+        'input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select, [role="textbox"]'
+      ));
     }
 
     function handleKeydown(event) {
