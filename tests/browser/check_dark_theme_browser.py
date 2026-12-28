@@ -38,10 +38,10 @@ async def check_desktop(ev, wait):
     assert '13, 19, 26' in str(dark_state['stationHalo']), dark_state
     assert dark_state['sidebarBg'] == 'rgb(20, 29, 38)', dark_state
 
-    # 3. Blank -> Railway basemap round-trip must preserve dark scenery colors.
+    # 3. Simple -> Fast basemap round-trip must preserve dark scenery colors.
     await ev("document.querySelector('#blank-basemap').click()")
     await wait("!map.getSource('scenery')")
-    await ev("document.querySelector('#rail-basemap').click()")
+    await ev("document.querySelector('#fast-basemap').click()")
     await wait("!!map.getSource('scenery')")
     assert await ev("map.getPaintProperty('ocean', 'fill-color') === '#08111d'")
     assert await ev("map.getPaintProperty('background', 'background-color') === '#0d131a'")
@@ -89,12 +89,20 @@ async def check_mobile(ev, wait):
             const b = document.querySelector(sel).getBoundingClientRect();
             return {left: b.left, right: b.right, top: b.top, bottom: b.bottom};
         };
-        return {tools: r('.map-panel-tools'), basemap: r('.basemap-control'), toggle: r('#theme-toggle')};
+        const btns = [...document.querySelectorAll('.basemap-switcher button')].map(b => b.getBoundingClientRect());
+        return {
+            tools: r('.map-panel-tools'),
+            basemap: r('.basemap-control'),
+            toggle: r('#theme-toggle'),
+            count: btns.length,
+            singleRow: btns.every(b => Math.abs(b.top - btns[0].top) <= 2),
+        };
     })()""")
+    assert rects['count'] == 4 and rects['singleRow'], rects
     assert rects['tools']['right'] < rects['basemap']['left'], rects
     assert rects['toggle']['right'] <= rects['tools']['right'] + 1, rects
     await ev("localStorage.removeItem('rails.theme')")
-    print("Mobile (390x844) Dark Theme toolbar non-overlap verified OK.")
+    print("Mobile (390x844) Dark Theme toolbar & 4-way basemap non-overlap verified OK.")
 
 
 async def main():

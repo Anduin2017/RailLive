@@ -451,7 +451,7 @@ if (typeof document !== 'undefined') {
       if (satBtn && !satBtn.disabled) {
         action(quickActions, satBtn.getAttribute('aria-pressed') === 'true' ? '切回铁路图' : '卫星对照', () => {
           const target = satBtn.getAttribute('aria-pressed') === 'true'
-            ? document.querySelector('#rail-basemap') : satBtn;
+            ? document.querySelector('#fast-basemap') : satBtn;
           target?.click();
           renderPanelBody();
         });

@@ -22,7 +22,7 @@ async def check(ev, wait):
       clientX:x,clientY:240,button:0,buttons,bubbles:true,cancelable:true,view:window}));
       window.tilt=map.getPitch();window.angle=map.getBearing();drag(map.getCanvas(),'mousedown',790,1);drag(map.getCanvas(),'mousemove',850,1);""")
     await wait("follow.getAttribute('aria-pressed')==='false' && follow.textContent==='继续列车视角'")
-    assert await ev("map.getPitch()===tilt && map.getBearing()===angle && q('#rail-basemap').getAttribute('aria-pressed')==='true'")
+    assert await ev("map.getPitch()===tilt && map.getBearing()===angle && q('#fast-basemap').getAttribute('aria-pressed')==='true'")
     await ev("drag(map.getCanvas(),'mouseup',850,0);map.stop();window.panCenter=map.getCenter().toArray();window.t1=liveTimeline.time();")
     await wait("liveTimeline.time()>t1+2000")
     assert await ev("centered(panCenter) && q('#panel h2').textContent==='G1211'")

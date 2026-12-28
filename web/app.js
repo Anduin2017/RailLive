@@ -711,7 +711,6 @@ async function start() {
       map.jumpTo({center:toMapCoordinates(view),zoom:view[2]});
     } else if (!hasDeepLink && !selectedStation && !route.features.length) fit(national);
     if (params.get('basemap')==='openrailwaymap') {
-      railButton.click();
       ormButton.click();
     }
     if (hasDeepLink) void openSelectionFromParams(params, !hasExplicitView);

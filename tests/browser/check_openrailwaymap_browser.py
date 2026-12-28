@@ -16,17 +16,16 @@ async def check(ev, wait):
       };
       blankButton.click();
       map.jumpTo({center:toMapCoordinates([120.795,31.066]),zoom:14}); true;""")
-    assert await ev("ormRequests.length === 0 && document.querySelector('#rail-basemap-options').hidden")
-    await ev("railButton.click()")
+    assert await ev("ormRequests.length === 0 && !document.querySelector('#rail-basemap-options') && blankButton.getAttribute('aria-pressed') === 'true'")
+    await ev("fastButton.click()")
     assert await ev("""ormRequests.length === 0 &&
-      !document.querySelector('#rail-basemap-options').hidden &&
-      railButton.getAttribute('aria-pressed') === 'true' &&
-      fastButton.getAttribute('aria-pressed') === 'true'""")
+      fastButton.getAttribute('aria-pressed') === 'true' &&
+      blankButton.getAttribute('aria-pressed') === 'false'""")
     await ev("ormButton.click()")
     await wait("ormResponses.length > 0")
     assert await ev("""ormResponses.length <= 3 && baseMode === 'orm' &&
-      railButton.getAttribute('aria-pressed') === 'true' &&
-      ormButton.getAttribute('aria-pressed') === 'true'""")
+      ormButton.getAttribute('aria-pressed') === 'true' &&
+      fastButton.getAttribute('aria-pressed') === 'false'""")
     await ev("""window.releaseOrmRequests = setInterval(() => {
         ormResponses.splice(0).forEach(done => done(new Response(null,{status:204})));
       },20); true;""")
