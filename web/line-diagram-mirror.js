@@ -273,6 +273,9 @@ if (typeof document !== 'undefined') {
     function focusHoverOnMap(targetHover = hover) {
       if (!targetHover?.geo || typeof map === 'undefined' || !map) return;
       const bottomPad = split ? Math.round(window.innerHeight * 0.46) + 24 : 24;
+      map.once('moveend', () => {
+        if (typeof liveTimeline !== 'undefined') liveTimeline.refreshPausedMap();
+      });
       map.easeTo({
         center: targetHover.geo.mapCoord,
         zoom: Math.max(map.getZoom(), 12.2),

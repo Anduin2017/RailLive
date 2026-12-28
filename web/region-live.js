@@ -149,20 +149,21 @@ const regionLive = (() => {
       'text-halo-color':'white','text-halo-width':1.6,'text-opacity':['coalesce',['get','opacity'],1]}},map.getLayer('selected-train-caption') ? 'selected-train-caption' : stationSymbols.nameLayers[0]);
     if (!map.getSource(trailId)) {
       map.addSource(trailId,{type:'geojson',data:empty()});
+      const dark=document.documentElement.dataset.theme==='dark';
       map.addLayer({id:'region-trails-glow',type:'line',source:trailId,
         layout:{'line-cap':'round','line-join':'round'},
         paint:{
           'line-color':trainClassStyle(),
           'line-width':['interpolate',['linear'],['zoom'],8,7,12,11,16,16],
           'line-blur':4.5,
-          'line-opacity':['*',['coalesce',['get','opacity'],0.5],0.68]
+          'line-opacity':['*',['coalesce',['get','opacity'],0.5],dark ? 0.68 : 0.42]
         }},'region-heading');
       map.addLayer({id:'region-trails-core',type:'line',source:trailId,
         layout:{'line-cap':'round','line-join':'round'},
         paint:{
-          'line-color':'#fff7e6',
+          'line-color':dark ? '#fff7e6' : trainClassStyle(),
           'line-width':['interpolate',['linear'],['zoom'],8,1.5,12,2.4,16,3.6],
-          'line-opacity':['*',['coalesce',['get','opacity'],0.7],0.85]
+          'line-opacity':['*',['coalesce',['get','opacity'],0.7],0.88]
         }},'region-heading');
     }
     if (typeof themeControl !== 'undefined') themeControl.applyToMap(map);
@@ -516,5 +517,16 @@ const regionLive = (() => {
     }
     return true;
   }
+  function syncTrailTheme() {
+    if (!map) return;
+    const dark=document.documentElement.dataset.theme==='dark';
+    if (map.getLayer('region-trails-glow')) {
+      map.setPaintProperty('region-trails-glow','line-opacity',['*',['coalesce',['get','opacity'],0.5],dark ? 0.68 : 0.42]);
+    }
+    if (map.getLayer('region-trails-core')) {
+      map.setPaintProperty('region-trails-core','line-color',dark ? '#fff7e6' : trainClassStyle());
+    }
+  }
+  new MutationObserver(syncTrailTheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
   return {tick,selectPoint,runKey,routeEdges,setFocus,activeTrains:()=>lastTrains};
 })();

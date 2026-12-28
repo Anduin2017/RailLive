@@ -473,6 +473,7 @@ if (typeof document !== 'undefined') {
 
       const seq = ++loadSeq;
       active = true;
+      document.body.classList.add('isochrone-open');
       const panelEl = ensurePanel();
       panelEl.hidden = false;
       if (popup) {
@@ -582,13 +583,16 @@ if (typeof document !== 'undefined') {
         action(actions, `从${p.name}出发`, async () => {
           try {
             const nextStation = await get('/api/station/' + encodeURIComponent(p.id));
-            if (nextStation?.trains?.length) void open(nextStation);
+            if (nextStation?.trains?.length) {
+              if (typeof clearStationHighlight === 'function') clearStationHighlight();
+              void open(nextStation);
+            }
           } catch {}
         });
       }
 
       if (popup) popup.remove();
-      popup = new mapboxgl.Popup({closeButton: true, offset: 10})
+      popup = new mapboxgl.Popup({closeButton: true, offset: 10, maxWidth: '340px'})
         .setLngLat(hit.geometry.coordinates)
         .setDOMContent(box)
         .addTo(map);
@@ -599,6 +603,7 @@ if (typeof document !== 'undefined') {
       loadSeq++;
       active = false;
       currentState = null;
+      document.body.classList.remove('isochrone-open');
       const panelEl = document.querySelector('#isochrone-panel');
       if (panelEl) panelEl.hidden = true;
       removeLayers();
