@@ -10,8 +10,21 @@ async def scenario(ev, wait):
     await ev("""(() => {
       localStorage.removeItem('rails.favorites.v1');
       localStorage.removeItem('rails.recent.v1');
+      localStorage.removeItem('rails.theme');
       quickAccess.install();
     })()""")
+    try:
+        await _run_scenario(ev, wait)
+    finally:
+        await ev("""(() => {
+          localStorage.removeItem('rails.favorites.v1');
+          localStorage.removeItem('rails.recent.v1');
+          localStorage.removeItem('rails.theme');
+          if (typeof themeControl !== 'undefined') themeControl.setPreference?.('auto');
+        })()""")
+
+
+async def _run_scenario(ev, wait):
 
     # 1. Brand-new visitor sees ZERO quick-access bloat (strip stays hidden).
     hidden_initially = await ev("document.querySelector('#quick-access-strip').hidden")
@@ -146,6 +159,49 @@ async def scenario(ev, wait):
     # Clicking favorite chip 'G1' jumps straight back to G1!
     await ev("document.querySelector('.quick-chip[data-quick-kind=\"train\"]').click()")
     await wait("document.querySelector('#panel h2')?.textContent?.trim() === 'G1'")
+
+    # 8. Stress-check edge cases:
+    # 8a. Sharing from a trip-opened diagram must NOT pollute the copied URL with ?train= and must keep ?train= intact behind modal.
+    await ev("window.__copiedShare = ''; Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async s => { window.__copiedShare = s; }}});")
+    await ev("document.querySelector('#open-trip-diagram').click()")
+    await wait("lineDiagram.isOpen && !!lineDiagram.data && document.querySelector('.diagram-loading')?.hidden")
+    await ev("[...document.querySelectorAll('.diagram-hdr-btn')].find(b => b.textContent.trim() === '分享').click()")
+    await wait("Boolean(window.__copiedShare)")
+    share_check = await ev("""(() => {
+      const copied = new URL(window.__copiedShare);
+      const current = new URL(location.href);
+      return {
+        copiedHasTrain: copied.searchParams.has('train'),
+        copiedLine: copied.searchParams.get('line'),
+        copiedDiagram: copied.searchParams.get('diagram'),
+        currentTrain: current.searchParams.get('train'),
+      };
+    })()""")
+    assert not share_check['copiedHasTrain'], share_check
+    assert share_check['copiedLine'] == '京沪高速线' and share_check['copiedDiagram'] == '1', share_check
+    assert share_check['currentTrain'] == 'G1', share_check
+    await ev("document.querySelector('#line-diagram-dialog .catalog-close').click()")
+    await wait("!lineDiagram.isOpen")
+
+    # 8b. Stale favorite ID (simulating future timetable rollover) falls back gracefully to search(label) instead of 404 error!
+    await ev("""(() => {
+      localStorage.setItem('rails.favorites.v1', JSON.stringify([{kind: 'train', id: 'EXPIRED_TRIP_999', label: 'G1', sub: '北京南 → 上海虹桥'}]));
+      quickAccess.install();
+      document.querySelector('#search-toggle').click();
+    })()""")
+    await wait("!!document.querySelector('.quick-chip[data-quick-id=\"EXPIRED_TRIP_999\"]')")
+    await ev("document.querySelector('.quick-chip[data-quick-id=\"EXPIRED_TRIP_999\"]').click()")
+    await wait("document.querySelectorAll('#panel .result').length > 0 || document.querySelector('#panel h2')?.textContent?.includes('G1')")
+    panel_txt = await ev("document.querySelector('#panel')?.textContent || ''")
+    assert '读取失败' not in panel_txt, panel_txt
+
+    # 8c. Shortcuts still work when timeline range slider (#live-range) has focus!
+    await ev("document.querySelector('#live-toggle').click()")
+    await wait("!document.querySelector('#live-clock').hidden")
+    await ev("document.querySelector('#live-range').focus()")
+    theme_r0 = await ev("document.documentElement.dataset.theme")
+    await ev("document.querySelector('#live-range').dispatchEvent(new KeyboardEvent('keydown', {key: 't', bubbles: true, cancelable: true}))")
+    assert await ev("document.documentElement.dataset.theme") != theme_r0
 
     print('QUICK ACCESS + SHORTCUTS + TRIP DIAGRAM BROWSER OK')
 
