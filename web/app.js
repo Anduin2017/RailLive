@@ -184,6 +184,7 @@ function setupMapSettings() {
 }
 
 setupMapSettings();
+if (typeof quickAccess !== 'undefined') quickAccess.install();
 
 function el(tag, text, parent, className) {
   const node = document.createElement(tag);
@@ -264,6 +265,7 @@ searchToggle.onclick = () => {
   clearMapSelection();
   if (open) {
     setPanelWindow('search');
+    if (typeof quickAccess !== 'undefined') quickAccess.renderStrip();
     query.focus({preventScroll: true});
   }
 };
@@ -272,7 +274,7 @@ function fit(bounds, maxZoom = 8) {
   if (map) map.fitBounds(bounds, {padding: mapPadding(), maxZoom, duration: 450});
 }
 
-function section(text, shareable = false) {
+function section(text, shareable = false, entity = null) {
   panel.replaceChildren();
   if (!shareable) {
     syncShareState(null);
@@ -281,7 +283,13 @@ function section(text, shareable = false) {
   }
   const heading = el('div', null, panel, 'panel-heading');
   el('h2', text, heading);
-  const share = action(heading, '分享', async () => {
+  const actions = el('div', null, heading, 'panel-heading-actions');
+  if (entity && typeof quickAccess !== 'undefined') {
+    quickAccess.recordRecent(entity);
+    const favBtn = quickAccess.createFavoriteButton(entity);
+    if (favBtn) actions.append(favBtn);
+  }
+  const share = action(actions, '分享', async () => {
     const shareUrl = location.href;
     let copied = false;
     try {

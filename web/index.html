@@ -96,6 +96,7 @@
   <script defer src="./openrailwaymap.js"></script>
   <script defer src="./basemap-control.js"></script>
   <script defer src="./sheet-control.js"></script>
+  <script defer src="./quick-access.js"></script>
   <script defer src="./station-view.js"></script>
   <script defer src="./gps-locate.js"></script>
   <script defer src="./spotter.js"></script>
@@ -110,6 +111,7 @@
   <div id="gps-status" class="gps-status" role="status" aria-live="polite" hidden></div>
   <div id="gps-train-pill" class="gps-train-pill" role="region" aria-label="附近同向列车" hidden></div>
   <div id="spotter-pick-banner" class="spotter-pick-banner" role="status" aria-live="polite" hidden></div>
+  <div id="quick-toast" class="quick-toast" role="status" aria-live="polite" hidden></div>
   <div id="routing-debug-pill" class="routing-debug-pill" role="status" hidden></div>
   <div class="basemap-control">
     <div class="basemap-switcher" role="group" aria-label="地图视图">
@@ -158,6 +160,18 @@
       <p id="snapshot"><span class="loading-indicator" role="status">加载中</span></p>
       <h3>地图图例</h3>
       <div class="legend"><span><i class="hsr"></i>高速铁路</span><span><i class="fast-rail"></i>快速铁路</span><span><i class="regular"></i>普速铁路</span><span><i class="selected-rail"></i>所选线路</span><span><i class="selected"></i>所选车次径路</span></div>
+      <h3 id="about-shortcuts">键盘快捷键</h3>
+      <dl class="about-shortcuts">
+        <dt><kbd>/</kbd></dt><dd>打开并聚焦搜索框</dd>
+        <dt><kbd>Space</kbd></dt><dd>暂停或继续时间轴播放</dd>
+        <dt><kbd>N</kbd></dt><dd>切回当前北京时间（LIVE）</dd>
+        <dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>时间轴快退 / 快进 5 分钟（按住 <kbd>Shift</kbd> 为 30 分钟）</dd>
+        <dt><kbd>C</kbd></dt><dd>展开或收起时间轴面板</dd>
+        <dt><kbd>H</kbd></dt><dd>显示或隐藏地图列车</dd>
+        <dt><kbd>T</kbd></dt><dd>切换浅色 / 深色主题</dd>
+        <dt><kbd>?</kbd></dt><dd>打开或关闭快捷键说明</dd>
+        <dt><kbd>Esc</kbd></dt><dd>收起当前侧栏或弹窗</dd>
+      </dl>
       <dl class="about-links">
         <dt>站线索引</dt><dd><a href="./directory/">全国主要铁路线路与客运枢纽站目录</a></dd>
         <dt>项目源码</dt><dd><a target="_blank" rel="noopener" href="https://github.com/Anduin2017/RailLive">RailLive · GitHub</a></dd>
@@ -191,6 +205,7 @@
         <button type="submit">搜索</button>
       </div>
     </form>
+    <div id="quick-access-strip" class="quick-access-strip" aria-label="收藏与最近查看" hidden></div>
     <div id="showcase-strip" class="showcase-strip" aria-label="2m 实景奇观直达"></div>
     <div class="station-panel-switch" role="group" aria-label="车站信息">
       <button type="button" data-station-view="details" aria-pressed="true">车站详情</button>

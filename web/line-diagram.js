@@ -23,6 +23,8 @@ if (typeof document !== 'undefined') {
     let viewEnd = 86400;
     let hoveredKey = null;
     let pinnedKey = null;
+    let pendingFocusTrip = null;
+    let missingFocusNotice = '';
     let dragging = false;
     let dragStartX = 0;
     let dragStartView = 0;
@@ -204,6 +206,23 @@ if (typeof document !== 'undefined') {
       }
       pinnedKey = null;
       hoveredKey = null;
+      missingFocusNotice = '';
+      if (pendingFocusTrip) {
+        const focused = pickDiagramFocusTrain(currentData.trains, pendingFocusTrip, dateStr);
+        if (focused) {
+          dirFilter = focused.dir > 0 ? 'down' : 'up';
+          if ((classFilter === 'fast' && !focused.isFast) || (classFilter === 'conv' && focused.isFast)) {
+            classFilter = 'all';
+          }
+          pinnedKey = focused.key;
+          const win = computeFocusZoomWindow(focused);
+          viewStart = win.startSec;
+          viewEnd = win.endSec;
+        } else if (pendingFocusTrip.trainNumber) {
+          missingFocusNotice = `当前日期 ${dateStr} 未查到 ${pendingFocusTrip.trainNumber} 在本线的开行记录，可切换顶部日期查看。`;
+        }
+        pendingFocusTrip = null;
+      }
       syncControls();
       renderFooter();
       draw();
@@ -271,7 +290,7 @@ if (typeof document !== 'undefined') {
       const targetKey = pinnedKey || hoveredKey;
       const train = targetKey && currentData ? currentData.trains.find(t => t.key === targetKey) : null;
       if (!train) {
-        el('span', '悬停或点选任意斜线查看停站时刻与越行关系 · 滚轮缩放时间轴 · 拖拽左右平移 · 点顶部标尺同步地图时刻', bar, 'diagram-hint');
+        el('span', missingFocusNotice || '悬停或点选任意斜线查看停站时刻与越行关系 · 滚轮缩放时间轴 · 拖拽左右平移 · 点顶部标尺同步地图时刻', bar, 'diagram-hint');
         return;
       }
       const leftBox = el('div', null, bar, 'diagram-insp-main');
@@ -870,7 +889,7 @@ if (typeof document !== 'undefined') {
       return dialog;
     }
 
-    async function open(line, points, initialDate = null) {
+    async function open(line, points, initialDate = null, opts = null) {
       const stations = extractLineStations(points);
       if (stations.length < 2) return;
       const dlg = ensureDialog();
@@ -882,6 +901,8 @@ if (typeof document !== 'undefined') {
       searchTerm = '';
       viewStart = 0;
       viewEnd = 86400;
+      pendingFocusTrip = opts?.focusTrip || null;
+      missingFocusNotice = '';
       const searchBox = dlg.querySelector('.diagram-search');
       if (searchBox) searchBox.value = '';
       dateStr = /^\d{4}-\d{2}-\d{2}$/.test(initialDate || '')
@@ -915,6 +936,66 @@ if (typeof document !== 'undefined') {
       }, 1000);
     }
 
+    function pickBestDateForTrip(trip, preferredDate) {
+      const timelineDate = liveTimeline.iso(liveTimeline.time()).slice(0, 10);
+      const dates = Array.isArray(trip?.dates) ? trip.dates : [];
+      if (!dates.length) return preferredDate || timelineDate;
+      const isoDates = dates.map(d => d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}` : d);
+      const candidate = /^\d{4}-\d{2}-\d{2}$/.test(preferredDate || '') ? preferredDate : timelineDate;
+      if (isoDates.includes(candidate)) return candidate;
+      const projected = projectServiceDay(candidate);
+      if (isoDates.includes(projected)) return candidate;
+      return isoDates.find(d => d >= candidate) || isoDates[isoDates.length - 1] || candidate;
+    }
+
+    async function openForTripLine(lineName, trip, preferredDate = null) {
+      if (!lineName || !trip) return;
+      const dlg = ensureDialog();
+      const seq = ++loadSeq;
+      loadAbort = false;
+      currentData = null;
+      pinnedKey = null;
+      hoveredKey = null;
+      missingFocusNotice = '';
+      const titleEl = dlg.querySelector('#line-diagram-title');
+      if (titleEl) titleEl.textContent = `${lineName} · 运行图`;
+      const metaEl = dlg.querySelector('.diagram-stats');
+      if (metaEl) metaEl.textContent = '';
+      const loadingEl = dlg.querySelector('.diagram-loading');
+      if (loadingEl) {
+        loadingEl.textContent = `正在加载 ${lineName} 线路资料…`;
+        loadingEl.hidden = false;
+      }
+      if (!dlg.open) {
+        dlg.showModal();
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      }
+      renderFooter();
+
+      try {
+        let line = await get('/api/line/' + encodeURIComponent(lineName));
+        if (line?.mapUnresolved && line.candidates?.length === 1) {
+          line = await get('/api/line/' + encodeURIComponent(line.candidates[0].id));
+        }
+        if (seq !== loadSeq || loadAbort || !dlg.open) return;
+        const points = line?.points?.length ? line.points : line?.gtfsPoints || [];
+        const stations = extractLineStations(points);
+        if (stations.length < 2) {
+          if (loadingEl) loadingEl.textContent = `${lineName} 暂无可用运行图站序`;
+          return;
+        }
+        const chosenDate = pickBestDateForTrip(trip, preferredDate);
+        const trainNumber = typeof formatTrainNumbers === 'function' ? formatTrainNumbers(trip) : (trip.number || '');
+        await open(line, points, chosenDate, {
+          focusTrip: {tripId: trip.id, trainNumber, serviceDate: chosenDate}
+        });
+      } catch (err) {
+        if (seq === loadSeq && loadingEl) {
+          loadingEl.textContent = `加载 ${lineName} 失败（${err.message}）`;
+        }
+      }
+    }
+
     function attachToLinePanel(line, points, hostPanel) {
       if (!hostPanel) return;
       const stations = extractLineStations(points);
@@ -941,9 +1022,11 @@ if (typeof document !== 'undefined') {
 
     return {
       open,
+      openForTripLine,
       attachToLinePanel,
       get data() { return currentData; },
       get isOpen() { return Boolean(dialog?.open); },
+      get pinnedKey() { return pinnedKey; },
       get view() { return {viewStart, viewEnd, dateStr, dirFilter, classFilter}; },
       setZoomWindow
     };
