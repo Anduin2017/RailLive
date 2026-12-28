@@ -229,17 +229,26 @@
       <button id="live-minimize" type="button" aria-label="最小化时间轴" title="最小化时间轴">−</button>
     </div>
     <div id="region-status" class="region-status" hidden></div>
+    <div id="live-trip-bar" class="live-trip-bar" hidden>
+      <span class="live-trip-summary"></span>
+      <div class="live-trip-nav" role="group" aria-label="停站关键帧跳转">
+        <button id="live-stop-prev" type="button" class="live-stop-btn" title="跳至上一停靠站">‹ 上一站</button>
+        <button id="live-stop-next" type="button" class="live-stop-btn" title="跳至下一停靠站">下一站 ›</button>
+      </div>
+    </div>
     <div id="live-scrubber" class="live-scrubber">
       <input type="range" id="live-range" class="sr-only" min="0" max="86399" step="1" aria-label="一天内的时刻">
       <div class="live-scrubber-rail">
         <span class="live-scrubber-wing live-wing-left" aria-hidden="true"></span>
         <span class="live-scrubber-main" aria-hidden="true"></span>
         <span class="live-scrubber-wing live-wing-right" aria-hidden="true"></span>
+        <span class="live-trip-band" aria-hidden="true" hidden></span>
         <span class="live-midnight-mark live-midnight-left" aria-hidden="true"></span>
         <span class="live-midnight-mark live-midnight-right" aria-hidden="true"></span>
         <span class="live-hour-mark" style="left:30%" aria-hidden="true"></span>
         <span class="live-hour-mark" style="left:50%" aria-hidden="true"></span>
         <span class="live-hour-mark" style="left:70%" aria-hidden="true"></span>
+        <div class="live-stop-layer" aria-hidden="true"></div>
         <button type="button" class="live-thumb" data-thumb="0" data-role="primary" aria-label="拖动调整时刻"></button>
         <button type="button" class="live-thumb" data-thumb="1" data-role="relay" hidden aria-label="跨日接力游标"></button>
       </div>

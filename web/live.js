@@ -17,6 +17,9 @@ const liveTimeline = (() => {
   const timeInput = document.querySelector('#live-time');
   const slider = document.querySelector('#live-range');
   const scrubberEl = document.querySelector('#live-scrubber');
+  const tripBarEl = document.querySelector('#live-trip-bar');
+  const prevStopBtn = document.querySelector('#live-stop-prev');
+  const nextStopBtn = document.querySelector('#live-stop-next');
   const speedInput = document.querySelector('#live-speed');
   const directionButtons = [...clock.querySelectorAll('[data-rate]')];
   const day = 86400000;
@@ -191,6 +194,11 @@ const liveTimeline = (() => {
     const selected = schedule.runByKey(card.selected);
     if (!selected && card.selected) card.selected = null;
     card.motion.update(selected);
+    scrubber.setTripRun(selected ? {
+      label: formatTrainNumbers(trip),
+      run: selected,
+      stops: card.scrubberStops
+    } : null);
     if (typeof gpsLocate !== 'undefined') gpsLocate.onSelectionChanged();
     const h = typeof spaceTime !== 'undefined' ? spaceTime.horizon() : null;
     const showCycleNote = Boolean(selected?.extended || (!selected && h && midnightMs > h.horizonMs && today.length));
@@ -256,7 +264,6 @@ const liveTimeline = (() => {
     if (document.activeElement !== timeInput) timeInput.value = time;
     slider.value = (t - midnight(date)) / 1000;
     slider.setAttribute('aria-valuetext', date + ' ' + time + ' \u5317\u4eac\u65f6\u95f4');
-    scrubber.sync(t, date);
     for (const button of directionButtons) {
       button.setAttribute('aria-pressed', Number(button.dataset.rate) === direction);
     }
@@ -265,6 +272,7 @@ const liveTimeline = (() => {
     renderRuns(t, date);
 
     if (card && !card.host.isConnected) detachTrip();
+    scrubber.sync(t, date);
   }
 
   // Sample the timetable curve between panel updates. Drop missed frames on
@@ -301,9 +309,11 @@ const liveTimeline = (() => {
     const cycleNote = el('p', null, motionHost, 'meta');
     cycleNote.hidden = true;
     const schedule = buildTripSchedule(trip);
-    const calls = trip.stops.map((stop, index) => ({
+    const allStops = trip.stops.map((stop, index) => ({
       name: stop.name, ...scheduledStopTimes(stop, index === trip.stops.length - 1)
-    })).filter(stop => stop.arrival !== null && stop.departure !== null);
+    }));
+    const calls = allStops.filter(stop => stop.arrival !== null && stop.departure !== null);
+    const scrubberStops = allStops.filter(stop => stop.arrival !== null || stop.departure !== null);
     detachTrip();
     const locked = serviceDate ? schedule.runForDate(serviceDate) : null;
     card = {
@@ -312,6 +322,7 @@ const liveTimeline = (() => {
       cycleNote,
       schedule,
       calls,
+      scrubberStops,
       initial: !locked,
       pinned: Boolean(locked),
       pendingServiceDate: !locked && !schedule.ready ? serviceDate || null : null,
@@ -325,6 +336,7 @@ const liveTimeline = (() => {
   function detachTrip() {
     card?.motion.destroy?.();
     card = null;
+    scrubber.setTripRun(null);
     if (typeof gpsLocate !== 'undefined') gpsLocate.onSelectionChanged();
   }
 
@@ -370,12 +382,29 @@ const liveTimeline = (() => {
     ? createTimelineScrubber({
         root: scrubberEl,
         dateInput,
+        tripBar: tripBarEl,
+        prevStopBtn,
+        nextStopBtn,
         getTime: now,
         setTime: nextMs => setClock(nextMs, direction),
+        getStepToleranceMs: () => Math.min(15000, Math.max(3000, Math.abs(direction * speed) * 1500)),
+        onTripStep: run => {
+          if (card && run && card.selected === run.key) card.pinned = true;
+        },
+        onDragStart: run => {
+          if (card && run && card.selected === run.key) card.pinned = true;
+        },
         iso,
         midnight
       })
-    : {sync() {}, get dragging() { return false; }, get handles() { return []; }};
+    : {
+        sync() {},
+        setTripRun() {},
+        stepStop() { return null; },
+        get dragging() { return false; },
+        get handles() { return []; },
+        get overlay() { return {band: null, keyframes: []}; }
+      };
   // A drag keeps its starting date even if fast playback crosses midnight.
   let dragDate;
   slider.onpointerdown = () => { dragDate = dateInput.value; };
@@ -407,6 +436,8 @@ const liveTimeline = (() => {
     get playbackRate() { return direction*speed; },
     get playing() { return direction !== 0; },
     get scrubberHandles() { return scrubber.handles; },
+    get scrubberOverlay() { return scrubber.overlay; },
+    stepStop(stepDir) { return scrubber.stepStop(stepDir); },
     jump(time) { setClock(time, 0); },
     playAt(time, playbackSpeed = 1) { speed = playbackSpeed; speedInput.value = String(playbackSpeed); setClock(time, 1); },
     replay(time) { speed = 8; speedInput.value = '8'; setClock(time, 1); },

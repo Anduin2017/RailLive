@@ -901,10 +901,54 @@
 :root[data-theme=dark] .live-thumb[data-active=true]::after {
   background: #0b161a;
 }
+:root[data-theme=dark] .live-trip-bar {
+  background: #1d1830;
+  border-color: #46326e;
+}
+:root[data-theme=dark] .live-trip-summary {
+  color: #dbc5ff;
+}
+:root[data-theme=dark] .live-trip-summary::before {
+  background: #a97cf8;
+  box-shadow: 0 0 6px #a97cf888;
+}
+:root[data-theme=dark] .live-stop-btn {
+  background: #271f40;
+  border-color: #513c7d;
+  color: #e4d4ff;
+}
+:root[data-theme=dark] .live-stop-btn:hover:not(:disabled) {
+  background: #36295a;
+  border-color: #8460c9;
+  color: #f6efff;
+}
+:root[data-theme=dark] .live-trip-band {
+  background: linear-gradient(90deg, #8454dc, #b388ff);
+  box-shadow: 0 0 8px #9b6ef355;
+}
+:root[data-theme=dark] .live-stop-dot {
+  background: #141d26;
+  border-color: #e0c8ff;
+  box-shadow: 0 0 0 1px #0b1117cc;
+}
+:root[data-theme=dark] .live-stop-dot:hover {
+  background: #382661;
+  border-color: #fff;
+}
+:root[data-theme=dark] .live-stop-dot.is-snapped {
+  background: #fbbf24;
+  border-color: #fef3c7;
+  box-shadow: 0 0 0 3px #fbbf2455;
+}
 :root[data-theme=dark] .live-scrub-bubble {
   background: #14362d;
   border: 1px solid #35947a;
   color: #e8fbf4;
+}
+:root[data-theme=dark] .live-scrub-bubble[data-snapped=true] {
+  background: #3b2069;
+  border-color: #a97cf8;
+  color: #f5ecff;
 }
 :root[data-theme=dark] .live-scrub-bubble[data-day-changed=true] {
   background: #92400e;
