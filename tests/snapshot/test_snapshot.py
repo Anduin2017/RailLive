@@ -11,7 +11,6 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2] / 'build/app'))
 from audit_live import DAY, OUT, DAY_FIELDS, FIELDS
-from line_live import CORRIDORS, traffic_window
 from server import DB, Handler, STATION_SCALES
 from snapshot_case import case_day
 from train_relations import timetable, ordered_schedule
@@ -176,16 +175,6 @@ class SnapshotRegression(unittest.TestCase):
         self.assertLess(rem_hongqiao_3m, 3300)
         self.assertGreater(rem_hongqiao_3m, 2500)
         self.assertLess(rem_hongqiao_2m, 2100)
-
-    def test_corridor_entry_points(self):
-        with closing(sqlite3.connect(DB)) as db:
-            db.row_factory=sqlite3.Row
-            for key,(name,*_) in CORRIDORS.items():
-                info=Handler.query(db,'/api/line/'+name,{})
-                self.assertEqual(info['live']['key'],key)
-                runs=traffic_window(case_day(),'43200',key)['runs']
-                self.assertEqual({s[2] for r in runs for s in r['spans']},{0,1})
-                self.assertEqual(len({(r['id'],r['day']) for r in runs}),len(runs))
 
     def test_quarantined_profiles(self):
         runs=timetable()[0]

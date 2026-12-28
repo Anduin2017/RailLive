@@ -378,11 +378,6 @@ function stationFadeOpacity(t,departedAt,arrivingAt) {
   return opacity;
 }
 
-function visibleTailStart() {
-  // Keep full train length visible on departure; smooth opacity handles station entry/exit.
-  return -Infinity;
-}
-
 function trainCarriages(head,at,pointAt,first=-Infinity,scale=1) {
   const parts=[head];
   const latitude=head.geometry.coordinates[1];

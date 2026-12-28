@@ -8,7 +8,7 @@ from functools import lru_cache
 import json
 import sqlite3
 
-from line_live import CORRIDORS, corridor, indexed_profile
+from line_live import indexed_profile
 from train_relations import DAY, TIMETABLE, TRACKS, matched_spans, order_event, ordered_schedule, timetable
 
 OUT = TIMETABLE.parent/'live-audit'
@@ -195,16 +195,12 @@ def generate(directory):
         emit=writer(stack,directory,'days.csv',['北京时间日期',*DAY_FIELDS])
         for day,counts in sorted(daily.items()):
             emit([stamp(day),*[counts[k] for k in DAY_FIELDS]])
-    lines=[]
-    for key,(line,*_) in CORRIDORS.items():
-        _, directions=corridor(key)
-        lines.append(dict(name=line,forward=len(directions[0]),reverse=len(directions[1])))
     from region_live import INDEX
     with closing(sqlite3.connect(INDEX)) as db:
         estimates=dict(db.execute('SELECT kind,count(*) FROM display_legs GROUP BY kind'))
     departures=sum(max(0,len(calls)-1) for _,_,_,calls in runs.values())
     report=dict(snapshot=version,firstDay=stamp(min(daily)),lastDay=stamp(max(daily)),
-                days=len(daily),trips={k:totals[k] for k in [*FIELDS,"推算径路","补全后可推演","补全始发区间","缺少径路","到发矛盾班次"]},orders=orders,corridors=lines,display=dict(departures=departures,estimated=estimates))
+                days=len(daily),trips={k:totals[k] for k in [*FIELDS,"推算径路","补全后可推演","补全始发区间","缺少径路","到发矛盾班次"]},orders=orders,display=dict(departures=departures,estimated=estimates))
     (directory/'summary.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
     print(json.dumps(report,ensure_ascii=False),flush=True)
 
