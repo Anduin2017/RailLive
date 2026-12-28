@@ -30,6 +30,7 @@ if (typeof document !== 'undefined') {
     let dragStartView = 0;
     let dragMoved = false;
     let liveTickTimer = null;
+    let switchingSplit = false;
 
     // Layout metrics shared by draw() and pointer handlers.
     let layout = {width: 900, height: 500, left: 108, right: 16, top: 32, bottom: 16, padY: 12};
@@ -600,6 +601,11 @@ if (typeof document !== 'undefined') {
         }
       }
 
+      // Split-screen mirror crosshair & crossing highlight overlay
+      if (!opts.exportMode && typeof lineDiagramMirror !== 'undefined') {
+        lineDiagramMirror.drawCrosshair(targetCtx, layout, isDark());
+      }
+
       // Frame hairlines
       targetCtx.strokeStyle = pal.border;
       targetCtx.lineWidth = 1;
@@ -676,6 +682,23 @@ if (typeof document !== 'undefined') {
       header.append(dateInput);
 
       const headerActions = el('div', null, header, 'diagram-header-actions');
+      const splitBtn = action(headerActions, '半屏镜像', () => {
+        if (typeof lineDiagramMirror === 'undefined') return;
+        const nextSplit = !lineDiagramMirror.isSplit;
+        switchingSplit = true;
+        if (dialog.open) dialog.close();
+        lineDiagramMirror.setSplit(nextSplit, dialog, activeLine, activeStations);
+        if (nextSplit) dialog.show();
+        else dialog.showModal();
+        switchingSplit = false;
+        splitBtn.setAttribute('aria-pressed', String(nextSplit));
+        const syncChip = dialog.querySelector('#diagram-mirror-sync');
+        if (syncChip) syncChip.hidden = !nextSplit;
+        draw();
+      }, 'diagram-hdr-btn');
+      splitBtn.id = 'diagram-split-btn';
+      splitBtn.setAttribute('aria-pressed', 'false');
+      splitBtn.title = '切换半屏分栏：上方 2m 铁路地图与下方运行图同频联动';
       action(headerActions, '导出 PNG', exportPng, 'diagram-hdr-btn');
       const shareBtn = action(headerActions, '分享', async () => {
         const url = new URL(location.href);
@@ -732,6 +755,16 @@ if (typeof document !== 'undefined') {
       }
       action(presetGroup, '−', () => zoomAround(1.5, (viewStart + viewEnd) / 2), 'diagram-chip diagram-zoom-btn').setAttribute('aria-label', '缩小时间轴');
       action(presetGroup, '+', () => zoomAround(0.65, (viewStart + viewEnd) / 2), 'diagram-chip diagram-zoom-btn').setAttribute('aria-label', '放大时间轴');
+
+      const syncChip = action(toolbar, '悬停同步时刻', () => {
+        if (typeof lineDiagramMirror === 'undefined') return;
+        const on = lineDiagramMirror.setSyncClock(!lineDiagramMirror.syncClock);
+        syncChip.setAttribute('aria-pressed', String(on));
+      }, 'diagram-chip diagram-mirror-sync');
+      syncChip.id = 'diagram-mirror-sync';
+      syncChip.setAttribute('aria-pressed', 'true');
+      syncChip.hidden = true;
+      syncChip.title = '半屏镜像下悬停运行图实时联动地图时间轴与轨道位置';
 
       const searchInput = document.createElement('input');
       searchInput.type = 'search';
@@ -804,6 +837,9 @@ if (typeof document !== 'undefined') {
           return;
         }
         if (!currentData || px < layout.left || py < layout.top) {
+          if (typeof lineDiagramMirror !== 'undefined' && lineDiagramMirror.isSplit) {
+            lineDiagramMirror.clearMarker();
+          }
           if (hoveredKey) {
             hoveredKey = null;
             canvas.style.cursor = py < layout.top && px >= layout.left ? 'pointer' : '';
@@ -812,12 +848,28 @@ if (typeof document !== 'undefined') {
           }
           return;
         }
-        const hit = hitTestDiagram(filteredTrains(), px, py, xOfTime, yOfKm, 8);
+        const vis = filteredTrains();
+        const hit = hitTestDiagram(vis, px, py, xOfTime, yOfKm, 8);
         const nextKey = hit ? hit.key : null;
         canvas.style.cursor = hit ? 'pointer' : 'grab';
+        let mirrorChanged = false;
+        if (typeof lineDiagramMirror !== 'undefined' && lineDiagramMirror.isSplit) {
+          const hoverTime = timeOfX(px);
+          const hoverKm = kmFromDiagramY(py, layout, currentData.totalKm);
+          lineDiagramMirror.updateHover({
+            px, py, timeSec: hoverTime, km: hoverKm, dateStr,
+            stations: currentData.stations,
+            tracks: activeLine?.tracks || null,
+            trains: vis,
+            xOfTime, yOfKm
+          });
+          mirrorChanged = true;
+        }
         if (nextKey !== hoveredKey) {
           hoveredKey = nextKey;
           if (!pinnedKey) renderFooter();
+          draw();
+        } else if (mirrorChanged) {
           draw();
         }
       });
@@ -845,7 +897,24 @@ if (typeof document !== 'undefined') {
           return;
         }
         if (px >= layout.left && py >= layout.top) {
-          const hit = hitTestDiagram(filteredTrains(), px, py, xOfTime, yOfKm, 12);
+          const vis = filteredTrains();
+          if (typeof lineDiagramMirror !== 'undefined' && lineDiagramMirror.isSplit) {
+            const hoverTime = timeOfX(px);
+            const hoverKm = kmFromDiagramY(py, layout, currentData.totalKm);
+            const st = lineDiagramMirror.updateHover({
+              px, py, timeSec: hoverTime, km: hoverKm, dateStr,
+              stations: currentData.stations,
+              tracks: activeLine?.tracks || null,
+              trains: vis,
+              xOfTime, yOfKm
+            });
+            if (st) {
+              const sec = Math.max(0, Math.min(86399, Math.round(st.timeSec)));
+              liveTimeline.jump(liveTimeline.midnight(dateStr) + sec * 1000);
+              lineDiagramMirror.focusHoverOnMap(st);
+            }
+          }
+          const hit = hitTestDiagram(vis, px, py, xOfTime, yOfKm, 12);
           pinnedKey = hit ? (pinnedKey === hit.key ? null : hit.key) : null;
           renderFooter();
           draw();
@@ -853,7 +922,9 @@ if (typeof document !== 'undefined') {
       });
 
       canvas.addEventListener('pointerleave', () => {
-        if (!dragging && hoveredKey) {
+        const hadMirror = typeof lineDiagramMirror !== 'undefined' && lineDiagramMirror.isSplit && Boolean(lineDiagramMirror.hoverState);
+        if (hadMirror) lineDiagramMirror.clearMarker();
+        if (!dragging && (hoveredKey || hadMirror)) {
           hoveredKey = null;
           if (!pinnedKey) renderFooter();
           draw();
@@ -877,9 +948,15 @@ if (typeof document !== 'undefined') {
         }
       });
       dialog.addEventListener('close', () => {
+        if (dialog.open || switchingSplit) return;
         loadAbort = true;
         clearInterval(liveTickTimer);
         liveTickTimer = null;
+        if (typeof lineDiagramMirror !== 'undefined') lineDiagramMirror.teardown(dialog);
+        const sb = dialog.querySelector('#diagram-split-btn');
+        if (sb) sb.setAttribute('aria-pressed', 'false');
+        const sc = dialog.querySelector('#diagram-mirror-sync');
+        if (sc) sc.hidden = true;
         cleanupUrlParam();
       });
 

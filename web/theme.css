@@ -961,3 +961,83 @@
 :root[data-theme=dark] .live-ticks .live-tick-wing {
   color: #6f8799;
 }
+
+/* Hub Dispatch Theater Mode & Station Isochrone dark theme */
+:root[data-theme=dark] #live-theater-btn[aria-pressed=true] {
+  background: #247862;
+  border-color: #2c8f75;
+  color: #f4fbf8;
+}
+:root[data-theme=dark] .theater-hud {
+  background: rgba(14, 21, 29, 0.88);
+  border-color: #2c3e50;
+  color: #e5eff5;
+  box-shadow: 0 8px 28px #00000090;
+}
+:root[data-theme=dark] .theater-clock {
+  color: #7ee3b5;
+}
+:root[data-theme=dark] .theater-count,
+:root[data-theme=dark] .theater-hub-label {
+  color: #9cb2c0;
+}
+:root[data-theme=dark] .theater-btn,
+:root[data-theme=dark] .theater-hub-chip {
+  background: #1a2633;
+  border-color: #2f4356;
+  color: #d6e9f2;
+}
+:root[data-theme=dark] .theater-btn:hover,
+:root[data-theme=dark] .theater-hub-chip:hover {
+  background: #243647;
+  color: #fff;
+}
+:root[data-theme=dark] .theater-trails-btn[aria-pressed=true] {
+  background: #8454dc;
+  border-color: #b388ff;
+  color: #faf5ff;
+  box-shadow: 0 0 10px #9b6ef355;
+}
+:root[data-theme=dark] .theater-exit-btn {
+  background: #2c2013;
+  border-color: #78501c;
+  color: #fde68a;
+}
+:root[data-theme=dark] .theater-hubs {
+  border-top-color: #253545;
+}
+:root[data-theme=dark] .isochrone-panel {
+  background: rgba(20, 29, 38, 0.95);
+  border-color: #2c3e50;
+  color: #e5eff5;
+  box-shadow: 0 8px 28px #00000088;
+}
+:root[data-theme=dark] .iso-title,
+:root[data-theme=dark] .iso-hours-val,
+:root[data-theme=dark] .iso-popup-title {
+  color: #7ee3b5;
+}
+:root[data-theme=dark] .iso-progress {
+  background: #16362c;
+  color: #82e6bb;
+}
+:root[data-theme=dark] .iso-slider-label,
+:root[data-theme=dark] .iso-legend,
+:root[data-theme=dark] .iso-summary,
+:root[data-theme=dark] .iso-popup-meta {
+  color: #9cb2c0;
+}
+:root[data-theme=dark] .iso-range {
+  accent-color: #3db895;
+}
+:root[data-theme=dark] .iso-chip {
+  background: #1a2531;
+  border-color: #2c3d4e;
+  color: #bdd1de;
+}
+:root[data-theme=dark] .iso-chip[aria-pressed=true],
+:root[data-theme=dark] .iso-popup-primary {
+  background: #247862;
+  border-color: #2c8f75;
+  color: #f4fbf8;
+}

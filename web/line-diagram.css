@@ -370,3 +370,88 @@
 :root[data-theme=dark] .diagram-primary-btn:hover {
   background: #2d8f75;
 }
+
+/* Split-Screen Time-Space Mirror docked mode */
+.line-diagram-dialog.is-split {
+  position: fixed;
+  inset: auto 0 0 0;
+  width: 100%;
+  max-width: none;
+  height: 46dvh;
+  max-height: 55dvh;
+  margin: 0;
+  border-radius: 14px 14px 0 0;
+  border-bottom: 0;
+  border-inline: 0;
+  z-index: 9;
+  box-shadow: 0 -8px 28px rgba(10, 22, 26, 0.34);
+}
+body.diagram-split-open #live-clock,
+body.diagram-split-open .catalog-dock,
+body.diagram-split-open .station-board-window {
+  display: none !important;
+}
+.diagram-hdr-btn[aria-pressed=true],
+:root[data-theme=dark] .diagram-hdr-btn[aria-pressed=true] {
+  background: #d97706;
+  border-color: #f59e0b;
+  color: #fffbeb;
+}
+.diagram-hdr-btn[aria-pressed=true]:hover,
+:root[data-theme=dark] .diagram-hdr-btn[aria-pressed=true]:hover {
+  background: #b45309;
+}
+.diagram-mirror-sync[hidden] {
+  display: none;
+}
+.diagram-mirror-marker {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+.diagram-mirror-core {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: #10b981;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.65);
+}
+.diagram-mirror-pulse {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: rgba(16, 185, 129, 0.32);
+  animation: mirror-pulse 1.5s ease-out infinite;
+}
+@keyframes mirror-pulse {
+  0% { transform: scale(0.55); opacity: 0.9; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+.diagram-mirror-tag {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 36, 32, 0.92);
+  border: 1px solid #35947a;
+  color: #ecfdf5;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.diagram-mirror-tag[data-crossing] {
+  background: rgba(120, 53, 15, 0.95);
+  border-color: #fbbf24;
+  color: #fef3c7;
+}
+@media (max-width: 680px) {
+  .line-diagram-dialog.is-split {
+    height: 50dvh;
+  }
+}
