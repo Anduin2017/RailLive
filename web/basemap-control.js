@@ -14,7 +14,7 @@ function setupBasemaps(layers, scenerySource) {
   const scenery = layers.filter(layer=>layer.source==='scenery');
   const credit = document.querySelector('#orm-credit');
   const replacedTracks = layers.filter(layer => layer.source === 'rail-detail' ||
-    ['rail','platform','subway','railcluster'].includes(layer['source-layer']));
+    ['rail','platform','subway'].includes(layer['source-layer']));
   const previousVisibility = new Map();
   let stopOverlay;
   let ormLimited = false;
@@ -39,7 +39,7 @@ function setupBasemaps(layers, scenerySource) {
       // Restore the original stacking order beneath the railway overlays.
       let before='rail-detail-track';
       for (const layer of [...layers].reverse()) {
-        if (layer.source==='rail-detail' || layer.source==='stations' || ['railpoi0','railpoi1'].includes(layer['source-layer'])) continue;
+        if (layer.source==='rail-detail' || layer.source==='stations') continue;
         if (layer.source==='scenery') map.addLayer(layer,before);
         before=layer.id;
       }

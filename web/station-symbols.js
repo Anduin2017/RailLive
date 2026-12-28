@@ -24,17 +24,9 @@ const stationSymbols = (() => {
     pending=0;
     if (!selectedStation || !ready) return;
     const tileFilter=['==',key,selectedKey];
-    let match;
-    if (map.getSource('stations')) {
-      match=map.querySourceFeatures('stations',{filter:tileFilter})
-        .find(f=>f.geometry.type==='Point');
-    } else {
-      for (const sourceLayer of ['railpoi0','railpoi1']) {
-        match=map.querySourceFeatures('openmaptiles',{sourceLayer,filter:tileFilter})
-          .find(f=>f.geometry.type==='Point');
-        if (match) break;
-      }
-    }
+    const match=map.getSource('stations')
+      ? map.querySourceFeatures('stations',{filter:tileFilter}).find(f=>f.geometry.type==='Point')
+      : null;
     const coordinates=match?.geometry.coordinates || selectedStation.geometry.coordinates;
     const anchor=match?.properties.anchor || 'R';
     const signature=[selectedKey,...coordinates,anchor].join('/');

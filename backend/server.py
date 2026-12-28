@@ -471,9 +471,6 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/region-live":
             from region_live import region_window
             return region_window(params)
-        if path.startswith("/api/line-live/"):
-            from line_live import traffic_window
-            return traffic_window(params.get("day", [""])[0], params.get("start", [""])[0], path.rsplit("/", 1)[1])
         if path.startswith("/api/relations/"):
             return relations(unquote(path.removeprefix("/api/relations/")), params.get("day", [""])[0])
         if path.startswith("/api/trip/"):
@@ -554,10 +551,8 @@ class Handler(SimpleHTTPRequestHandler):
             line = unquote(path.removeprefix("/api/line/"))
             result = line_details(db, line, params.get("from")==["map"],params.get("from")==["gtfs"])
             if result:
-                from line_live import live_descriptor
                 from osm_route_tracks import load_diagram_exclusions
                 result["tracks"] = RAIL_TRACKS.get(result.get("mapName"), [])
-                result["live"] = live_descriptor(result["name"])
                 excluded = load_diagram_exclusions(result["name"])
                 if excluded:
                     result["diagramExcludedLegs"] = excluded
