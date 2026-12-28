@@ -13,7 +13,7 @@ const national = [[69, 18], [135, 56]];
 let panelVersion = 0;
 const defaultPageTitle = document.title;
 const pageBrandSuffix = ' · 中国铁路实况';
-const shareQueryKeys = ['train', 'trip', 'date', 'station', 'line', 'q', 'spot', 'diagram'];
+const shareQueryKeys = ['train', 'trip', 'date', 'station', 'line', 'q', 'spot', 'diagram', 'from', 'to'];
 const routingDebug = new URLSearchParams(location.search).get('debug') === 'routing';
 const routingDebugPill = document.querySelector('#routing-debug-pill');
 let debugViewportStats = null;
@@ -47,7 +47,8 @@ window.updateRoutingDebugViewport = stats => {
 if (routingDebug) renderRoutingDebugBanner();
 
 function hasSelectionParam(params) {
-  return ['trip', 'train', 'station', 'line', 'q', 'spot'].some(key => params.get(key)?.trim());
+  return ['trip', 'train', 'station', 'line', 'q', 'spot'].some(key => params.get(key)?.trim())
+    || Boolean(params.get('from')?.trim() && params.get('to')?.trim());
 }
 
 function syncShareState(selection = null, title = defaultPageTitle) {
@@ -329,6 +330,7 @@ function loadingIndicator() {
 async function updatePanel(load, render, view = 'info') {
   clearStationHighlight();
   liveTimeline.detachTrip();
+  if (typeof stationPair !== 'undefined' && stationPair.active) stationPair.clear();
   const version = ++panelVersion;
   panel.replaceChildren(loadingIndicator());
   panel.scrollTop = 0;
@@ -350,6 +352,25 @@ function search(term, stationPosition) {
   clearMapSelection();
   query.value = term;
   query.blur();
+  if (!stationPosition && typeof stationPair !== 'undefined') {
+    const pair = stationPair.parseQuery(term);
+    if (pair) {
+      const version = ++panelVersion;
+      setPanelWindow('search');
+      panel.replaceChildren(loadingIndicator());
+      void stationPair.openByNames(pair.fromRaw, pair.toRaw, {
+        explicit: pair.explicit,
+        arrow: pair.arrow
+      }).then(handled => {
+        if (!handled && version === panelVersion) runStandardSearch(term, stationPosition);
+      });
+      return;
+    }
+  }
+  runStandardSearch(term, stationPosition);
+}
+
+function runStandardSearch(term, stationPosition) {
   const params = new URLSearchParams({q: term});
   if (stationPosition) params.set('scope', 'station');
   updatePanel(() => get('/api/search?' + params), results => {
@@ -415,12 +436,14 @@ function clearMapSelection(resetShare = true) {
   if (typeof railSpotter !== 'undefined') railSpotter.clear();
   if (resetShare) syncShareState(null);
   setPanelWindow('closed');
-  if (!panel.hasChildNodes() && !selectedStation && !route.features.length) return;
+  const pairActive = typeof stationPair !== 'undefined' && stationPair.active;
+  if (!panel.hasChildNodes() && !selectedStation && !route.features.length && !pairActive) return;
   map?.stop();
   ++panelVersion;
   panel.replaceChildren();
   liveTimeline.detachTrip();
   if (typeof stationIsochrone !== 'undefined' && stationIsochrone.active) stationIsochrone.close();
+  if (pairActive) stationPair.clear();
   clearStationHighlight();
   debugTripStats = null;
   renderRoutingDebugBanner();
@@ -571,6 +594,17 @@ async function openSelectionFromParams(params, focusView) {
     }
     if (focusView) fit(national);
     search(lineParam);
+    return;
+  }
+  const fromParam = params.get('from')?.trim();
+  const toParam = params.get('to')?.trim();
+  if (fromParam && toParam && typeof stationPair !== 'undefined') {
+    await stationPair.openByNames(fromParam, toParam, {
+      dateStr: serviceDate,
+      explicit: true,
+      arrow: true,
+      focusView
+    });
     return;
   }
   const spotParam = params.get('spot')?.trim();
@@ -729,6 +763,7 @@ async function start() {
     if (dragged || (event.originalEvent?.button ?? 0) !== 0) return;
     if (typeof railSpotter !== 'undefined' && railSpotter.handleMapClick(event)) return;
     if (typeof stationIsochrone !== 'undefined' && stationIsochrone.handleMapClick(event)) return;
+    if (typeof stationPair !== 'undefined' && stationPair.handleMapClick(event)) return;
     const hitLayers = ['selected-station-ring', 'selected-station-name', ...[...stationSymbols.nameLayers].reverse(), 'trip-stop-name', 'trip-stop-number', 'trip-stop', ...[...stationSymbols.baseLayers].reverse()].filter(id => map.getLayer(id));
     if (!hitLayers.length) { clearMapSelection(); return; }
     const feature = map.queryRenderedFeatures(event.point, {layers: hitLayers})[0];

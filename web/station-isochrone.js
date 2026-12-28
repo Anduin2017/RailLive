@@ -579,6 +579,13 @@ if (typeof document !== 'undefined') {
         close();
         void showTrip(p.tripId);
       }, 'iso-popup-primary');
+      if (p.id && typeof stationPair !== 'undefined' && currentState?.origin?.id) {
+        action(actions, '对比径路', () => {
+          const originId = currentState.origin.id;
+          close();
+          void stationPair.openByIds(originId, p.id);
+        });
+      }
       if (p.id) {
         action(actions, `从${p.name}出发`, async () => {
           try {
