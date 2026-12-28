@@ -854,3 +854,66 @@
   color: #8ee0c5;
   box-shadow: 0 1px 0 #0a1017;
 }
+
+/* 30h Cyclic Dual-Thumb Timeline Scrubber dark theme */
+:root[data-theme=dark] #live-date.date-rolled {
+  background: #422a0d;
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+:root[data-theme=dark] .live-scrubber-main {
+  background: #233342;
+}
+:root[data-theme=dark] .live-scrubber-wing {
+  background: repeating-linear-gradient(-45deg, #18232e, #18232e 3px, #223140 3px, #223140 6px);
+}
+:root[data-theme=dark] .live-midnight-mark {
+  background: #52cfa8;
+  opacity: 0.65;
+}
+:root[data-theme=dark] .live-hour-mark {
+  background: #486175;
+}
+:root[data-theme=dark] .live-thumb {
+  background: #3db895;
+  border-color: #5ee0ba;
+  box-shadow: 0 1px 6px #00000080;
+}
+:root[data-theme=dark] .live-thumb::after {
+  background: #0b161a;
+}
+:root[data-theme=dark] .live-thumb:hover {
+  background: #52cfa8;
+}
+:root[data-theme=dark] .live-thumb[data-role=relay] {
+  background: #121c26;
+  border-color: #52cfa8;
+}
+:root[data-theme=dark] .live-thumb[data-role=relay]::after {
+  background: #67dcb8;
+}
+:root[data-theme=dark] .live-thumb[data-role=relay]:hover,
+:root[data-theme=dark] .live-thumb[data-active=true] {
+  background: #3db895;
+  border-color: #79e8c5;
+}
+:root[data-theme=dark] .live-thumb[data-role=relay]:hover::after,
+:root[data-theme=dark] .live-thumb[data-active=true]::after {
+  background: #0b161a;
+}
+:root[data-theme=dark] .live-scrub-bubble {
+  background: #14362d;
+  border: 1px solid #35947a;
+  color: #e8fbf4;
+}
+:root[data-theme=dark] .live-scrub-bubble[data-day-changed=true] {
+  background: #92400e;
+  border-color: #f59e0b;
+  color: #fef3c7;
+}
+:root[data-theme=dark] .live-ticks .live-tick-mid {
+  color: #7fe0c0;
+}
+:root[data-theme=dark] .live-ticks .live-tick-wing {
+  color: #6f8799;
+}
