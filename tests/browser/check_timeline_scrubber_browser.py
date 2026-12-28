@@ -250,6 +250,10 @@ async def check_mobile(ev, wait):
       const bar = document.querySelector('#live-trip-bar').getBoundingClientRect();
       const prevBtn = document.querySelector('#live-stop-prev').getBoundingClientRect();
       const nextBtn = document.querySelector('#live-stop-next').getBoundingClientRect();
+      const playBtn = document.querySelector('[data-rate="1"]').getBoundingClientRect();
+      const liveNow = document.querySelector('#live-now').getBoundingClientRect();
+      const dateBox = document.querySelector('#live-date').getBoundingClientRect();
+      const minBtn = document.querySelector('#live-minimize').getBoundingClientRect();
       const ticks = [...document.querySelectorAll('.live-ticks span')].map(s => {
         const r = s.getBoundingClientRect();
         return {text: s.textContent, left: r.left, right: r.right};
@@ -261,16 +265,20 @@ async def check_mobile(ev, wait):
       return {
         overflowX: document.documentElement.scrollWidth > window.innerWidth,
         clockRight: clock.right,
+        clockHeight: Math.round(clock.height),
         winW: window.innerWidth,
         railW: rail.width,
         barHeight: bar.height,
         prevRight: prevBtn.right,
         nextRight: nextBtn.right,
+        singleRowHeader: Math.abs(dateBox.top - minBtn.top) <= 6,
+        singleRowPlayback: Math.abs(playBtn.top - liveNow.top) <= 6,
         overlap,
         ticks,
       };
     })()""")
     assert not mob['overflowX'] and not mob['overlap'] and mob['railW'] >= 280, mob
+    assert mob['singleRowHeader'] and mob['singleRowPlayback'] and mob['clockHeight'] <= 190, mob
     assert mob['barHeight'] <= 36 and mob['nextRight'] <= mob['clockRight'] + 1, mob
     print('Mobile (390x844) 30h scrubber + trip bar + overnight band layout passed.')
 

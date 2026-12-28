@@ -11,7 +11,9 @@ class UiPolishAndTelecodeUnitTest(unittest.TestCase):
         app_css = (ROOT / 'web/app.css').read_text(encoding='utf-8')
         self.assertIn('top:var(--top-right-clear,', app_css)
         self.assertIn('.sidebar[data-window=info]:has(>#panel:empty):not(:has(#station-board)){display:none}', app_css)
-        self.assertIn('#live-time{order:4;flex:0 0 auto}', app_css)
+        self.assertIn('.live-heading{gap:4px;flex-wrap:nowrap}', app_css)
+        self.assertIn('.live-heading strong{display:none}', app_css)
+        self.assertIn('.region-status[hidden]{display:none}', app_css)
 
         catalog_css = (ROOT / 'web/catalog.css').read_text(encoding='utf-8')
         self.assertIn('inset:0;margin:auto', catalog_css)
