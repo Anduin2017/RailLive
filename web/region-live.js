@@ -223,7 +223,17 @@ const regionLive = (() => {
     const legEnd=parked ? at : (Number.isFinite(nextArrival?.[2]) ? nextArrival[2] : Infinity);
     const project=boundedPieceCurve(pieces,at,legStart,legEnd);
     const baseCoord=departure ? platformExit(project,departure[1],departure[2] || (departure[3] && toMapCoordinates(departure[3])),at) : project;
-    const coord=leftTrackCurve(baseCoord,run);
+    let coord=leftTrackCurve(baseCoord,run);
+    if (!parked && zoom>=parkedConsistMinZoom && typeof stationYardSlots!=='undefined') {
+      if (departure && Number.isFinite(departure[1]) && at-departure[1]<420) {
+        coord=stationYardSlots.applyThroatEase(`${run.id}|${run.day}|dep:${Math.round(departure[0])}`,coord,at,departure[1]);
+      }
+      if (nextArrival && Number.isFinite(nextArrival[2]) && nextArrival[2]-at<420) {
+        const arrStop=run.stops.find(([,a])=>Math.abs(a-nextArrival[0])<=2);
+        const arrKey=arrStop ? `${run.id}|${run.day}|dep:${Math.round(arrStop[2])}` : `${run.id}|${run.day}|arr:${Math.round(nextArrival[0])}`;
+        coord=stationYardSlots.applyThroatEase(arrKey,coord,at,nextArrival[2]);
+      }
+    }
     const coordinate=coord(at);
     const activePiece=project.piece || pieces[0];
     const {i}=samplePieceGeo(activePiece,at);
@@ -256,6 +266,8 @@ const regionLive = (() => {
       if (a!==null && b!==null && b>=a) speedKmh=(b-a)*1.8;
     }
     const num=activeRunNumber(run,t);
+    const visitKey=activeStop ? `${run.id}|${run.day}|dep:${Math.round(activeStop[2])}` : null;
+    const dwellStartSec=activeStop ? Math.round(activeStop[1]) : 0;
     return {
       feature:{type:'Feature',geometry:{type:'Point',coordinates:coordinate},
         properties:{id:run.id,number:num,prefix:num[0],day:run.day,parked,parkedConsist,bearing,opacity,speedKmh,
@@ -264,6 +276,8 @@ const regionLive = (() => {
           priority:Boolean(focus?.edges?.has(edgeKey(x,y,u,v)))}},
       at,
       coord,
+      visitKey,
+      dwellStartSec,
       dwellRank:0,
       dwellRemaining:activeStop ? Math.max(0,activeStop[2]-t) : Infinity
     };
@@ -296,6 +310,9 @@ const regionLive = (() => {
     const prefixText=call.origin ? '\u5f85\u59cb\u53d1 \u00b7 ' : '\u5df2\u7ec8\u5230 \u00b7 ';
     let label=num+'\n'+prefixText+clock;
     if (trainLabels.destination && call.destination) label+='\n--> '+call.destination;
+    const visitKey=call.terminal
+      ? `${call.id}|${call.day}|arr:${Math.round(visibleFrom)}`
+      : `${call.id}|${call.day}|dep:${Math.round(visibleUntil)}`;
     return {
       feature:{type:'Feature',geometry:{type:'Point',coordinates:coordinate},
         properties:{id:call.id,number:num,prefix:num[0],day:call.day,parked:true,parkedConsist:true,
@@ -303,6 +320,8 @@ const regionLive = (() => {
           singleTrack:Boolean(call.pose.osmRouted && !call.pose.directedTrack),priority:false}},
       at,
       coord,
+      visitKey,
+      dwellStartSec:Math.round(visibleFrom),
       dwellRank:call.terminal ? 1 : 0,
       dwellRemaining:call.terminal ? Math.max(0,t-visibleFrom) : Math.max(0,visibleUntil-t)
     };
@@ -452,8 +471,45 @@ const regionLive = (() => {
     if (parkedCandidates.length) {
       parkedCandidates.sort((left,right)=>(left.dwellRank-right.dwellRank) ||
         (left.dwellRemaining-right.dwellRemaining) || left.feature.properties.id.localeCompare(right.feature.properties.id));
+      let yardPoses=null;
+      if (zoom>=parkedConsistMinZoom && typeof stationYardSlots!=='undefined') {
+        const movingCoords=features.filter(f=>!f.properties.parked).map(f=>f.geometry.coordinates);
+        const yardInputs=[];
+        if (focus?.parkedPose?.visitKey) {
+          yardInputs.push({
+            visitKey:focus.parkedPose.visitKey,
+            dwellStartSec:focus.parkedPose.dwellStartSec ?? 0,
+            dwellRank:-1,
+            dwellRemaining:0,
+            origCoord:focus.parkedPose.coord,
+            origBearing:focus.parkedPose.bearing,
+            isSelected:true
+          });
+        }
+        for (const item of parkedCandidates) {
+          if (!item.visitKey) continue;
+          yardInputs.push({
+            visitKey:item.visitKey,
+            dwellStartSec:item.dwellStartSec ?? 0,
+            dwellRank:item.dwellRank,
+            dwellRemaining:item.dwellRemaining,
+            origCoord:item.feature.geometry.coordinates,
+            origBearing:item.feature.properties.bearing,
+            isSelected:false
+          });
+        }
+        yardPoses=stationYardSlots.resolveFrame(yardInputs,movingCoords);
+      }
       const placed=focus?.parkedPose ? [focus.parkedPose] : [];
       for (const item of parkedCandidates) {
+        const assigned=yardPoses && item.visitKey ? yardPoses.get(item.visitKey) : null;
+        if (assigned) {
+          item.feature.geometry.coordinates=assigned.headCoord;
+          item.feature.properties.bearing=assigned.bearing;
+          item.feature.properties.yardTrackId=assigned.trackId;
+          item.at=assigned.at;
+          item.coord=assigned.coord;
+        }
         const coord=item.feature.geometry.coordinates;
         const bearing=item.feature.properties.bearing;
         if (parkedTrackConflicts(placed,coord,bearing)) continue;

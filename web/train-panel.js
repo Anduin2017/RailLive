@@ -309,12 +309,25 @@ function trainMotionView(trip, host, runPicker) {
       : (sample.dwellKind==='origin' ? calls[0] : null);
     if (prevStop) baseCoord=platformExit(baseCoord,sample.legStart ?? sample.leg?.sample(0).at ?? at,prevStop.mapPosition || (hasPosition(prevStop) && toMapCoordinates([prevStop.lon,prevStop.lat])),at);
     const trackMeta=sample.display || sample.dwellTrack || model?.path?.flagsAt?.(at) || trip;
-    const coord=leftTrackCurve(baseCoord,trackMeta);
+    let coord=leftTrackCurve(baseCoord,trackMeta);
     const seconds=Math.floor((t-run.serviceMidnight)/1000);
     const speedKmh=Math.round(sample.speed);
     const activeNumber=activeTrainNumber(trip, calls, seconds);
     const parked=!sample.leg && !sample.display;
     const showParkedConsist=parked && zoom>=parkedConsistMinZoom;
+    const serviceDay=focusedDay || liveTimeline.iso(run.serviceMidnight).slice(0,10);
+    if (!parked && zoom>=parkedConsistMinZoom && typeof stationYardSlots!=='undefined') {
+      if (prevStop && Number.isFinite(prevStop.depart) && Number.isFinite(sample.legStart) && at-sample.legStart<420) {
+        coord=stationYardSlots.applyThroatEase(`${trip.id}|${serviceDay}|dep:${Math.round(prevStop.depart)}`,coord,at,sample.legStart);
+      }
+      const upcomingStop=calls.find((s,i)=>i>0 && s.arrive!==null && s.arrive>sec);
+      if (upcomingStop && Number.isFinite(sample.legEnd) && sample.legEnd-at<420) {
+        const arrKey=upcomingStop.depart!==null
+          ? `${trip.id}|${serviceDay}|dep:${Math.round(upcomingStop.depart)}`
+          : `${trip.id}|${serviceDay}|arr:${Math.round(upcomingStop.arrive)}`;
+        coord=stationYardSlots.applyThroatEase(arrKey,coord,at,sample.legEnd);
+      }
+    }
     let caption=lastCaption;
     if (!caption || seconds!==captionSecond || speedKmh!==captionSpeed || activeNumber!==captionNumber || parked!==lastParked) {
       const dwellStop=parked && !sample.dwellKind ? calls.find(c=>c.arrive!==null && c.depart!==null && c.arrive<=seconds && seconds<c.depart) : null;
@@ -394,11 +407,39 @@ function trainMotionView(trip, host, runPicker) {
     const bearing=trackBearingAt(coord,at,30);
     if (bearing!==null) heading=bearing;
     heading ??= map.getBearing();
+    let renderAt=at;
+    let renderCoord=coord;
+    let parkedVisitKey=null;
+    let parkedDwellStart=0;
+    if (showParkedConsist && typeof stationYardSlots!=='undefined') {
+      if (sample.dwellKind==='origin' && calls[0]?.depart!==null) {
+        parkedVisitKey=`${trip.id}|${serviceDay}|dep:${Math.round(calls[0].depart)}`;
+        parkedDwellStart=Math.round(calls[0].depart-originBoardSeconds);
+      } else if (sample.dwellKind==='terminal' && calls.at(-1)?.arrive!==null) {
+        parkedVisitKey=`${trip.id}|${serviceDay}|arr:${Math.round(calls.at(-1).arrive)}`;
+        parkedDwellStart=Math.round(calls.at(-1).arrive);
+      } else {
+        const curDwell=calls.find(c=>c.arrive!==null && c.depart!==null && c.arrive<=seconds && seconds<c.depart);
+        if (curDwell) {
+          parkedVisitKey=`${trip.id}|${serviceDay}|dep:${Math.round(curDwell.depart)}`;
+          parkedDwellStart=Math.round(curDwell.arrive);
+        }
+      }
+      if (parkedVisitKey) {
+        const yardPose=stationYardSlots.resolveSelectedParked(parkedVisitKey,position,heading,parkedDwellStart);
+        if (yardPose) {
+          position=yardPose.headCoord;
+          heading=yardPose.bearing;
+          renderAt=yardPose.at;
+          renderCoord=yardPose.coord;
+        }
+      }
+    }
     const parkedSig=showParkedConsist ? position.map(v=>v.toFixed(6)).join(',')+':'+Math.round(heading) : '';
     if (focusedKey && parkedSig!==focusedParkedSig) {
       focusedParkedSig=parkedSig;
       regionLive.setFocus({selected:focusedKey,id:trip.id,day:focusedDay,edges,
-        parkedPose:showParkedConsist ? {coord:position,bearing:heading} : null});
+        parkedPose:showParkedConsist ? {coord:position,bearing:heading,visitKey:parkedVisitKey,dwellStartSec:parkedDwellStart} : null});
     }
     const head={type:'Feature',id:1,properties:{caption,bearing:heading,parked,parkedConsist:showParkedConsist,opacity,prefix:activeNumber[0],
       fallback:Boolean(!trackMeta?.osmRouted)},geometry:{type:'Point',coordinates:position}};
@@ -406,7 +447,7 @@ function trainMotionView(trip, host, runPicker) {
       lastLeg=sample.leg;
       departureAt=sample.leg.sample(0).at;
     }
-    const features=(parked && !showParkedConsist) ? [head] : trainCarriages(head,at,coord,-Infinity,selectedTrainScale);
+    const features=(parked && !showParkedConsist) ? [head] : trainCarriages(head,renderAt,renderCoord,-Infinity,selectedTrainScale);
     source.setData({type:'FeatureCollection',features});
     // Let wheel, pinch and zoom-button animations finish before re-anchoring.
     if ((moved || firstPose || zoomChanged) && !map.isZooming()) placeCamera();
