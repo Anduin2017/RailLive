@@ -230,6 +230,10 @@ if (typeof document !== 'undefined') {
         b.onclick = () => {
           if (typeof map === 'undefined' || !map) return;
           const pt = typeof toMapCoordinates === 'function' ? toMapCoordinates(hub.center) : hub.center;
+          map.once('moveend', () => {
+            if (typeof liveTimeline !== 'undefined') liveTimeline.refreshPausedMap();
+            updateHud();
+          });
           map.easeTo({center: pt, zoom: hub.zoom, duration: 650});
         };
         hubsRow.append(b);

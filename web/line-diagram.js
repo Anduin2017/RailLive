@@ -818,7 +818,9 @@ if (typeof document !== 'undefined') {
         dragMoved = false;
         dragStartX = event.clientX;
         dragStartView = viewStart;
-        canvas.setPointerCapture(event.pointerId);
+        try {
+          canvas.setPointerCapture(event.pointerId);
+        } catch {}
       });
 
       canvas.addEventListener('pointermove', event => {
@@ -879,7 +881,9 @@ if (typeof document !== 'undefined') {
         const wasMoved = dragMoved;
         dragging = false;
         dragMoved = false;
-        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+        try {
+          if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+        } catch {}
         if (wasMoved || !currentData) return;
         const rect = canvas.getBoundingClientRect();
         const px = event.clientX - rect.left;

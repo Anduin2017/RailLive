@@ -229,6 +229,7 @@ function renderStation(station) {
 }
 
 function showStation(id, focusView = followView.station) {
+  if (typeof theaterMode !== 'undefined' && theaterMode.active) theaterMode.setActive(false);
   clearMapSelection(false);
   return updatePanel(() => get('/api/station/' + encodeURIComponent(id)), station => {
     renderStation(station);

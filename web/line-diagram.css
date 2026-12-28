@@ -294,6 +294,12 @@
     padding: 7px 9px;
     min-height: 42px;
   }
+  .diagram-insp-main {
+    flex: 0 0 auto;
+  }
+  .line-diagram-dialog.is-split .diagram-insp-stops {
+    display: none;
+  }
   .diagram-insp-actions {
     justify-content: flex-end;
   }

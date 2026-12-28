@@ -191,6 +191,7 @@ function formatTrainNumbers(train) {
 }
 
 function showTrip(id, serviceDate, liveLine = false, focusView = followView.trip) {
+  if (typeof theaterMode !== 'undefined' && theaterMode.active) theaterMode.setActive(false);
   return updatePanel(async () => {
     const key = encodeURIComponent(id);
     const [trip, displayLegs] = await Promise.all([get('/api/trip/' + key), get('/api/region-live?trip=' + key)]);
@@ -335,6 +336,7 @@ function formatMainTracks(value) {
 }
 
 function showLine(name, origin = '', station = null, focusView = followView.line) {
+  if (typeof theaterMode !== 'undefined' && theaterMode.active) theaterMode.setActive(false);
   clearMapSelection(false);
   const fetchLine = (id, from = '') => get('/api/line/' + encodeURIComponent(id) + (from ? '?from=' + from : ''));
   return updatePanel(async () => {

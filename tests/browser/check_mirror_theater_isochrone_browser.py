@@ -38,6 +38,9 @@ async def _run_desktop(ev, wait):
     await wait("Boolean(map.getSource('region-trails')) && map.getSource('region-trails')._data?.features?.length > 0")
     trail_count = await ev("map.getSource('region-trails')._data.features.length")
     assert trail_count >= 3, trail_count
+    # Light theme uses vivid class-colored trail cores instead of washed-out white
+    light_trail_color = await ev("map.getPaintProperty('region-trails-core', 'line-color')")
+    assert light_trail_color != '#fff7e6', light_trail_color
 
     # Press F to enter Theater Mode
     await ev("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'f', bubbles: true, cancelable: true}))")
@@ -55,7 +58,17 @@ async def _run_desktop(ev, wait):
     await ev("document.querySelector('#theater-speed-btn').click()")
     assert await ev("document.querySelector('#theater-speed-btn').textContent === '4×'")
 
-    # Escape exits Theater Mode cleanly
+    # Selecting a trip while in Theater Mode automatically exits Theater Mode so #sidebar is visible
+    await ev("""(async () => {
+      const h = await get('/api/search?q=G1');
+      const tr = h.trains.find(t => t.number === 'G1') || h.trains[0];
+      await showTrip(tr.id);
+    })()""")
+    await wait("!document.body.classList.contains('theater-mode') && getComputedStyle(document.querySelector('#sidebar')).display !== 'none' && !!document.querySelector('#open-trip-diagram')")
+
+    # Re-enter Theater Mode and verify Escape exits cleanly
+    await ev("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'f', bubbles: true, cancelable: true}))")
+    await wait("document.body.classList.contains('theater-mode') && !document.querySelector('#theater-hud').hidden")
     await ev("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))")
     await wait("!document.body.classList.contains('theater-mode') && document.querySelector('#theater-hud').hidden")
     await ev("theaterMode.setLightTrails(false, true); liveTimeline.jump(liveTimeline.time());")
@@ -115,8 +128,11 @@ async def _run_desktop(ev, wait):
       progress: document.querySelector('.iso-progress').textContent,
       summary: document.querySelector('.iso-summary').textContent,
       srcFeatures: map.getSource('station-isochrone')?._data?.features?.length || 0,
+      isoOpenClass: document.body.classList.contains('isochrone-open'),
+      boardDisplay: getComputedStyle(document.querySelector('#station-board')).display,
     }))()""")
     assert '拉萨' in iso_4h['title'] and iso_4h['srcFeatures'] >= 5, iso_4h
+    assert iso_4h['isoOpenClass'] and iso_4h['boardDisplay'] == 'none', iso_4h
 
     # Slide to Full Direct (13) -> unlocks overnight long-distance stations (Xining, Beijing West, etc.)!
     await ev("""(() => {
@@ -155,9 +171,37 @@ async def check_mobile(ev, wait):
         assert not mob['overflowX'] and mob['hudRightOk'], mob
         await ev("document.querySelector('#theater-exit-btn').click()")
         await wait("!document.body.classList.contains('theater-mode')")
-        print('Mobile (390x844) Theater HUD layout passed.')
+
+        # Verify Mobile 390x844 Split-Screen Mirror keeps inspector footer readable and 0 horizontal overflow
+        await ev("""(async () => {
+          const h = await get('/api/search?q=G1');
+          const tr = h.trains.find(t => t.number === 'G1') || h.trains[0];
+          await showTrip(tr.id);
+        })()""")
+        await wait("!!document.querySelector('#open-trip-diagram')")
+        await ev("document.querySelector('#open-trip-diagram').click()")
+        await wait("lineDiagram.isOpen && lineDiagram.data && lineDiagram.data.trains.length > 50")
+        await ev("document.querySelector('#diagram-split-btn').click()")
+        await asyncio.sleep(0.2)
+        await wait("lineDiagramMirror.isSplit && document.body.classList.contains('diagram-split-open')")
+        mob_split = await ev("""(() => {
+          const insp = document.querySelector('.diagram-insp-main');
+          return {
+            overflowX: document.documentElement.scrollWidth > window.innerWidth,
+            inspMainHeight: insp ? Math.round(insp.getBoundingClientRect().height) : 0,
+            inspText: insp ? insp.textContent.trim() : '',
+          };
+        })()""")
+        assert not mob_split['overflowX'] and mob_split['inspMainHeight'] >= 14 and 'G1' in mob_split['inspText'], mob_split
+        await ev("document.querySelector('#line-diagram-dialog').close()")
+        await wait("!lineDiagram.isOpen")
+        print('Mobile (390x844) Theater HUD & Split-Screen Mirror layout passed.')
     finally:
-        await ev("if (typeof theaterMode !== 'undefined') theaterMode.setActive(false);")
+        await ev("""(() => {
+          if (typeof theaterMode !== 'undefined') theaterMode.setActive(false);
+          const dlg = document.querySelector('#line-diagram-dialog');
+          if (dlg?.open) dlg.close();
+        })()""")
 
 
 async def main():
