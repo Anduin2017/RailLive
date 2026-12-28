@@ -1043,3 +1043,246 @@
   border-color: #2c8f75;
   color: #f4fbf8;
 }
+
+/* Station-to-Station (A -> B) Direct Train & Multi-Corridor dark theme */
+:root[data-theme=dark] .pair-inline-picker {
+  background: #15212c;
+  border-color: #2a3d4e;
+}
+:root[data-theme=dark] .pair-inline-input,
+:root[data-theme=dark] .pair-date-input {
+  background: #101922;
+  border-color: #304558;
+  color: #e5eff5;
+}
+:root[data-theme=dark] .pair-inline-go {
+  background: #247862;
+  border-color: #2c8f75;
+  color: #f4fbf8;
+}
+:root[data-theme=dark] .pair-inline-go:hover {
+  background: #2c8f75;
+}
+:root[data-theme=dark] .pair-inline-option {
+  background: #182532;
+  border-color: #2a3c4e;
+  color: #dcebf3;
+}
+:root[data-theme=dark] .pair-inline-option:hover {
+  background: #223446;
+  border-color: #3d5a73;
+}
+:root[data-theme=dark] .pair-inline-option small {
+  color: #8ea5b5;
+}
+:root[data-theme=dark] .pair-swap-btn,
+:root[data-theme=dark] .pair-edit-btn {
+  background: #17362c;
+  border-color: #2c6d59;
+  color: #7ee3b5;
+}
+:root[data-theme=dark] .pair-swap-btn:hover,
+:root[data-theme=dark] .pair-edit-btn:hover {
+  background: #1f483b;
+}
+:root[data-theme=dark] .pair-edit-btn[aria-expanded=true] {
+  background: #247862;
+  border-color: #2c8f75;
+  color: #f4fbf8;
+}
+:root[data-theme=dark] .pair-result-editor {
+  background: #14202b;
+  border-color: #293e50;
+}
+:root[data-theme=dark] .search-mode-tabs {
+  background: #141f2a;
+  border-color: #293a4b;
+}
+:root[data-theme=dark] .search-mode-tab {
+  color: #a9c0ce;
+}
+:root[data-theme=dark] .search-mode-tab:hover {
+  background: #1e2d3c;
+  color: #e2eff7;
+}
+:root[data-theme=dark] .search-mode-tab[aria-pressed=true] {
+  background: #247862;
+  color: #f4fbf8;
+}
+:root[data-theme=dark] .pair-dual-fields::before {
+  border-left-color: #365265;
+}
+:root[data-theme=dark] .pair-dual-row {
+  background: #101922;
+  border-color: #2d4154;
+}
+:root[data-theme=dark] .pair-dual-row:focus-within {
+  border-color: #3db895;
+  box-shadow: 0 0 0 2px #3db89533;
+}
+:root[data-theme=dark] .pair-dual-row[data-locked=true] {
+  background: #132425;
+  border-color: #2f7a64;
+}
+:root[data-theme=dark] .pair-dual-input {
+  color: #eaf3f9;
+}
+:root[data-theme=dark] .pair-dual-clear {
+  color: #8ea5b5;
+}
+:root[data-theme=dark] .pair-dual-clear:hover {
+  background: #233344;
+  color: #fff;
+}
+:root[data-theme=dark] .pair-dual-pin,
+:root[data-theme=dark] .pair-dual-swap {
+  background: #17232f;
+  border-color: #2c4052;
+  color: #8adbc0;
+}
+:root[data-theme=dark] .pair-dual-pin:hover,
+:root[data-theme=dark] .pair-dual-swap:hover {
+  background: #213344;
+  border-color: #415e75;
+}
+:root[data-theme=dark] .pair-dual-pin[aria-pressed=true] {
+  background: #d97706;
+  border-color: #f59e0b;
+  color: #fff;
+}
+:root[data-theme=dark] .pair-dual-suggest {
+  background: #15212c;
+  border-color: #2d4458;
+  box-shadow: 0 8px 22px #00000080;
+}
+:root[data-theme=dark] .pair-dual-option {
+  color: #e0edf5;
+}
+:root[data-theme=dark] .pair-dual-option:hover,
+:root[data-theme=dark] .pair-dual-option[aria-selected=true] {
+  background: #1f3344;
+  border-color: #355770;
+}
+:root[data-theme=dark] .pair-dual-opt-loc {
+  color: #8aa2b3;
+}
+:root[data-theme=dark] .pair-dual-opt-code {
+  background: #1e2e3d;
+  color: #8cd8bf;
+}
+:root[data-theme=dark] .pair-dual-submit {
+  background: #247862;
+  border-color: #2c8f75;
+  color: #f4fbf8;
+}
+:root[data-theme=dark] .pair-dual-submit:hover {
+  background: #2c8f75;
+}
+:root[data-theme=dark] .pair-dual-error {
+  color: #fda4af;
+}
+:root[data-theme=dark] .pair-presets {
+  border-top-color: #243443;
+}
+:root[data-theme=dark] .pair-presets-title {
+  color: #8fa9b8;
+}
+:root[data-theme=dark] .pair-preset-chip {
+  background: #18232f;
+  border-color: #293a4c;
+  color: #cfe8de;
+}
+:root[data-theme=dark] .pair-preset-chip:hover {
+  background: #213244;
+  border-color: #3d5870;
+}
+:root[data-theme=dark] .pair-link-btn,
+:root[data-theme=dark] .pair-sibling-chip,
+:root[data-theme=dark] .pair-clear-corridor {
+  background: #18232f;
+  border-color: #2b3e50;
+  color: #9be0c4;
+}
+:root[data-theme=dark] .pair-link-btn:hover,
+:root[data-theme=dark] .pair-sibling-chip:hover,
+:root[data-theme=dark] .pair-clear-corridor:hover {
+  background: #223243;
+  border-color: #3e5b73;
+}
+:root[data-theme=dark] .pair-summary {
+  background: #142524;
+  border-color: #264d44;
+}
+:root[data-theme=dark] .pair-summary strong {
+  color: #7ee3b5;
+}
+:root[data-theme=dark] .pair-summary-sub,
+:root[data-theme=dark] .pair-empty-msg,
+:root[data-theme=dark] .pair-siblings-label,
+:root[data-theme=dark] .pair-corridors-title,
+:root[data-theme=dark] .pair-cor-meta,
+:root[data-theme=dark] .pair-row-sub,
+:root[data-theme=dark] .pair-row-km {
+  color: #9cb2c0;
+}
+:root[data-theme=dark] .pair-cycle-note {
+  color: #f5c97a;
+}
+:root[data-theme=dark] .pair-corridor-card {
+  background: #16212c;
+  border-color: #293b4d;
+  border-left-color: var(--corridor-color, #10b981);
+  color: #e5eff5;
+}
+:root[data-theme=dark] .pair-corridor-card:hover {
+  background: #1e2d3c;
+  border-color: #3b5369;
+  border-left-color: var(--corridor-color, #10b981);
+}
+:root[data-theme=dark] .pair-corridor-card[aria-pressed=true] {
+  background: #162e2c;
+  border-color: var(--corridor-color, #10b981);
+}
+:root[data-theme=dark] .pair-cor-label {
+  color: #eef6fb;
+}
+:root[data-theme=dark] .pair-cor-km,
+:root[data-theme=dark] .pair-row-dur {
+  color: #7ee3b5;
+}
+:root[data-theme=dark] .pair-corridors-toggle {
+  background: #14202b;
+  border-color: #2e4558;
+  color: #8adbc0;
+}
+:root[data-theme=dark] .pair-corridors-toggle:hover {
+  background: #1d2d3c;
+  border-color: #466680;
+}
+:root[data-theme=dark] .pair-chip {
+  background: #18232f;
+  border-color: #2b3d4f;
+  color: #bdd2df;
+}
+:root[data-theme=dark] .pair-chip[aria-pressed=true] {
+  background: #247862;
+  border-color: #2c8f75;
+  color: #f4fbf8;
+}
+:root[data-theme=dark] .pair-row {
+  background: #16212c;
+  border-color: #283a4b;
+}
+:root[data-theme=dark] .pair-row:hover {
+  background: #203040;
+  border-color: #3a536a;
+}
+:root[data-theme=dark] .pair-row-times {
+  color: #eef6fb;
+}
+:root[data-theme=dark] .pair-row-arrow {
+  color: #7f97a8;
+}
+:root[data-theme=dark] .pair-day-delta {
+  color: #fbbf24;
+}

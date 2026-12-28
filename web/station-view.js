@@ -161,13 +161,29 @@ function renderStation(station) {
   openStationBoard(station);
   if (station.sourceStale) el('p', '原站刷新失败，当前展示上一次成功取得的站卡。', panel, 'meta');
   if (station.pinyin) el('p', station.pinyin, panel, 'station-pinyin');
-  if (station.hasTimetable && station.trains?.length && typeof stationIsochrone !== 'undefined') {
+  if (station.hasTimetable && station.trains?.length && (typeof stationIsochrone !== 'undefined' || typeof stationPair !== 'undefined')) {
     const isoWrap = el('div', null, panel, 'station-iso-entry');
-    const isoBtn = action(isoWrap, '直达可达圈（1h ~ 12h 时长波纹）', () => {
-      void stationIsochrone.open(station);
-    }, 'line-diagram-open-btn station-iso-btn');
-    isoBtn.id = 'open-station-isochrone';
-    isoBtn.title = '按真实时刻表在地图上点亮从本站出发可直达的全国车站';
+    const btnRow = el('div', null, isoWrap, 'station-action-row');
+    if (typeof stationIsochrone !== 'undefined') {
+      const isoBtn = action(btnRow, '直达可达圈', () => {
+        void stationIsochrone.open(station);
+      }, 'line-diagram-open-btn station-iso-btn');
+      isoBtn.id = 'open-station-isochrone';
+      isoBtn.title = '按真实时刻表在地图上点亮从本站出发可直达的全国车站（1h ~ 12h 时长波纹）';
+    }
+    if (typeof stationPair !== 'undefined') {
+      const picker = stationPair.createInlinePicker(station);
+      const pairBtn = action(btnRow, '站到站查询', () => {
+        const opening = picker.wrap.hidden;
+        picker.wrap.hidden = !opening;
+        pairBtn.setAttribute('aria-expanded', String(opening));
+        if (opening) picker.input.focus();
+      }, 'line-diagram-open-btn station-pair-btn');
+      pairBtn.id = 'open-station-pair';
+      pairBtn.setAttribute('aria-expanded', 'false');
+      pairBtn.title = `查询从${station.name}出发的直达列车并同屏对比多条运行径路`;
+      isoWrap.append(picker.wrap);
+    }
   }
   if (!station.hasTimetable) {
     el('p', '本站尚未关联本地时刻表。', panel, 'meta');
