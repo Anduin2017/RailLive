@@ -2,9 +2,10 @@
 
 const regionLive = (() => {
   const routingDebug = new URLSearchParams(location.search).get('debug') === 'routing';
-  const id='region-trains', layers=routingDebug
+  const id='region-trains', trailId='region-trails', layers=routingDebug
     ? ['region-count','region-label','region-heading','region-debug-fallback','region-dot']
     : ['region-count','region-label','region-heading','region-dot'];
+  const trailLayers=['region-trails-core','region-trails-glow'];
   const status=document.querySelector('#region-status');
 
   let last='', focus, lastFocus, completeFrame, lastTrains=[];
@@ -87,10 +88,15 @@ const regionLive = (() => {
       for (const layer of layers) if (map.getLayer(layer)) map.removeLayer(layer);
       map.removeSource(id);
     }
+    if (map?.getSource(trailId)) {
+      for (const layer of trailLayers) if (map.getLayer(layer)) map.removeLayer(layer);
+      map.removeSource(trailId);
+    }
     if (badges.size) syncBadges(new Map(),0);
     last='';
     completeFrame=null;
     lastTrains=[];
+    if (typeof theaterMode !== 'undefined') theaterMode.onTrainsUpdated(0);
     if (routingDebug && typeof window.updateRoutingDebugViewport === 'function') window.updateRoutingDebugViewport(null);
     if (typeof gpsLocate !== 'undefined') gpsLocate.onTrainsUpdated();
     status.hidden=!message;
@@ -141,6 +147,24 @@ const regionLive = (() => {
       ...regionTrainLabelPlacement,'text-max-width':24,'text-padding':3
     },paint:{'text-color':routingDebug ? ['case',['==',['get','fallback'],true],'#c0009a','#17343a'] : '#17343a',
       'text-halo-color':'white','text-halo-width':1.6,'text-opacity':['coalesce',['get','opacity'],1]}},map.getLayer('selected-train-caption') ? 'selected-train-caption' : stationSymbols.nameLayers[0]);
+    if (!map.getSource(trailId)) {
+      map.addSource(trailId,{type:'geojson',data:empty()});
+      map.addLayer({id:'region-trails-glow',type:'line',source:trailId,
+        layout:{'line-cap':'round','line-join':'round'},
+        paint:{
+          'line-color':trainClassStyle(),
+          'line-width':['interpolate',['linear'],['zoom'],8,7,12,11,16,16],
+          'line-blur':4.5,
+          'line-opacity':['*',['coalesce',['get','opacity'],0.5],0.68]
+        }},'region-heading');
+      map.addLayer({id:'region-trails-core',type:'line',source:trailId,
+        layout:{'line-cap':'round','line-join':'round'},
+        paint:{
+          'line-color':'#fff7e6',
+          'line-width':['interpolate',['linear'],['zoom'],8,1.5,12,2.4,16,3.6],
+          'line-opacity':['*',['coalesce',['get','opacity'],0.7],0.85]
+        }},'region-heading');
+    }
     if (typeof themeControl !== 'undefined') themeControl.applyToMap(map);
     return map.getSource(id);
   }
@@ -310,7 +334,8 @@ const regionLive = (() => {
     const dy=96*(b[3]-b[1])/Math.max(1,canvas.clientHeight);
     const entry=spaceTime.windowAt(time,[b[0]-dx,b[1]-dy,b[2]+dx,b[3]+dy],rate,()=>tick(liveTimeline.time()));
     const src=source();
-    const view=[zoom,...b,focus?.selected,boardSwitch.checked].join('/');
+    const trailsOn=typeof theaterMode !== 'undefined' && Boolean(theaterMode.lightTrails);
+    const view=[zoom,...b,focus?.selected,boardSwitch.checked,trailsOn].join('/');
     let loading='';
     if (!entry?.complete) {
       loading=spaceTime.outdated ? '\u5730\u56fe\u6570\u636e\u5df2\u66f4\u65b0\uff0c\u8bf7\u5237\u65b0\u9875\u9762\u7ee7\u7eed\u64ad\u653e' : '\u6b63\u5728\u8bfb\u53d6\u672c\u65f6\u6bb5\u533a\u57df\u8f66\u6d41\u2026';
@@ -441,12 +466,30 @@ const regionLive = (() => {
       return trainCarriages(head,pose.at,pose.coord,-Infinity);
     });
     src.setData({type:'FeatureCollection',features:visible});
+    const trailSrc=map.getSource(trailId);
+    if (trailSrc) {
+      if (trailsOn && zoom>=8 && typeof buildTrainLightTrailFeatures==='function') {
+        const speedMul=Math.max(1,Math.abs(rate) || Number(document.querySelector('#live-speed')?.value) || 1);
+        const trailFeatures=[];
+        for (const head of features) {
+          if (head.properties.parked) continue;
+          const pose=paths.get(head);
+          if (!pose) continue;
+          const segs=buildTrainLightTrailFeatures(head,pose.at,pose.coord,speedMul,head.properties.speedKmh);
+          for (const seg of segs) trailFeatures.push(seg);
+        }
+        trailSrc.setData({type:'FeatureCollection',features:trailFeatures});
+      } else {
+        trailSrc.setData(empty());
+      }
+    }
     lastTrains=features.map(f=>({
       id:f.properties.id,day:f.properties.day,number:f.properties.number,prefix:f.properties.prefix,
       coord:f.geometry.coordinates,bearing:f.properties.bearing,parked:Boolean(f.properties.parked),
       fallback:Boolean(f.properties.fallback),singleTrack:Boolean(f.properties.singleTrack),
       speedKmh:f.properties.speedKmh ?? null,label:f.properties.label
     }));
+    if (typeof theaterMode !== 'undefined') theaterMode.onTrainsUpdated(lastTrains.length);
     if (routingDebug && typeof window.updateRoutingDebugViewport === 'function') {
       const moving=features.filter(f=>!f.properties.parked);
       const fb=moving.filter(f=>f.properties.fallback);

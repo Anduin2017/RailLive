@@ -181,6 +181,7 @@ function setupMapSettings() {
     if (event.target === dialog) dialog.close();
   });
   if (typeof themeControl !== 'undefined') themeControl.bindControls();
+  if (typeof theaterMode !== 'undefined') theaterMode.bindControls();
 }
 
 setupMapSettings();
@@ -419,6 +420,7 @@ function clearMapSelection(resetShare = true) {
   ++panelVersion;
   panel.replaceChildren();
   liveTimeline.detachTrip();
+  if (typeof stationIsochrone !== 'undefined' && stationIsochrone.active) stationIsochrone.close();
   clearStationHighlight();
   debugTripStats = null;
   renderRoutingDebugBanner();
@@ -727,6 +729,7 @@ async function start() {
   map.on('click', event => {
     if (dragged || (event.originalEvent?.button ?? 0) !== 0) return;
     if (typeof railSpotter !== 'undefined' && railSpotter.handleMapClick(event)) return;
+    if (typeof stationIsochrone !== 'undefined' && stationIsochrone.handleMapClick(event)) return;
     const hitLayers = ['selected-station-ring', 'selected-station-name', ...[...stationSymbols.nameLayers].reverse(), 'trip-stop-name', 'trip-stop-number', 'trip-stop', ...[...stationSymbols.baseLayers].reverse()].filter(id => map.getLayer(id));
     if (!hitLayers.length) { clearMapSelection(); return; }
     const feature = map.queryRenderedFeatures(event.point, {layers: hitLayers})[0];

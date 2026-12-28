@@ -161,6 +161,14 @@ function renderStation(station) {
   openStationBoard(station);
   if (station.sourceStale) el('p', '原站刷新失败，当前展示上一次成功取得的站卡。', panel, 'meta');
   if (station.pinyin) el('p', station.pinyin, panel, 'station-pinyin');
+  if (station.hasTimetable && station.trains?.length && typeof stationIsochrone !== 'undefined') {
+    const isoWrap = el('div', null, panel, 'station-iso-entry');
+    const isoBtn = action(isoWrap, '直达可达圈（1h ~ 12h 时长波纹）', () => {
+      void stationIsochrone.open(station);
+    }, 'line-diagram-open-btn station-iso-btn');
+    isoBtn.id = 'open-station-isochrone';
+    isoBtn.title = '按真实时刻表在地图上点亮从本站出发可直达的全国车站';
+  }
   if (!station.hasTimetable) {
     el('p', '本站尚未关联本地时刻表。', panel, 'meta');
     if (station.boardCandidate) {

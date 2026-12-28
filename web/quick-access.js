@@ -57,6 +57,7 @@ function resolveShortcutAction(eventLike, context = {}) {
   if (!key) return null;
 
   if (key === 'Escape') {
+    if (context.theaterMode) return {action: 'exit-theater'};
     if (context.inDialog || context.pickingSpot) return null;
     if (context.queryFocused) return {action: 'blur-search'};
     if (context.panelWindow && context.panelWindow !== 'closed') return {action: 'close-panel'};
@@ -84,6 +85,7 @@ function resolveShortcutAction(eventLike, context = {}) {
   if (lower === 't') return {action: 'toggle-theme'};
   if (lower === 'h') return {action: 'toggle-trains'};
   if (lower === 'c') return {action: 'toggle-clock'};
+  if (lower === 'f') return {action: 'toggle-theater'};
   return null;
 }
 
@@ -298,6 +300,7 @@ if (typeof document !== 'undefined') {
         inDialog,
         inEditable: isEditableTarget(event.target),
         pickingSpot: typeof railSpotter !== 'undefined' && Boolean(railSpotter.picking),
+        theaterMode: typeof theaterMode !== 'undefined' && Boolean(theaterMode.active),
         panelWindow: sidebarEl?.dataset.window || 'closed',
         queryFocused: Boolean(queryEl && document.activeElement === queryEl)
       });
@@ -344,6 +347,20 @@ if (typeof document !== 'undefined') {
         case 'toggle-clock': {
           const liveToggle = document.querySelector('#live-toggle');
           if (liveToggle) liveToggle.click();
+          break;
+        }
+        case 'toggle-theater': {
+          if (typeof theaterMode !== 'undefined') {
+            const on = theaterMode.toggle();
+            if (!on) showToast('已退出观车剧场模式');
+          }
+          break;
+        }
+        case 'exit-theater': {
+          if (typeof theaterMode !== 'undefined') {
+            theaterMode.setActive(false);
+            showToast('已退出观车剧场模式');
+          }
           break;
         }
         case 'step-time': {
