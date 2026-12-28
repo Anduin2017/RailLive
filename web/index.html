@@ -90,6 +90,7 @@
   <script defer src="./train-panel.js"></script>
   <script defer src="./space-time.js"></script>
   <script defer src="./region-live.js"></script>
+  <script defer src="./timeline-scrubber.js"></script>
   <script defer src="./live.js"></script>
   <script defer src="./station-board.js"></script>
   <script defer src="./station-symbols.js"></script>
@@ -228,8 +229,31 @@
       <button id="live-minimize" type="button" aria-label="最小化时间轴" title="最小化时间轴">−</button>
     </div>
     <div id="region-status" class="region-status" hidden></div>
-    <input type="range" id="live-range" min="0" max="86399" step="1" aria-label="一天内的时刻">
-    <div class="live-ticks" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+    <div id="live-scrubber" class="live-scrubber">
+      <input type="range" id="live-range" class="sr-only" min="0" max="86399" step="1" aria-label="一天内的时刻">
+      <div class="live-scrubber-rail">
+        <span class="live-scrubber-wing live-wing-left" aria-hidden="true"></span>
+        <span class="live-scrubber-main" aria-hidden="true"></span>
+        <span class="live-scrubber-wing live-wing-right" aria-hidden="true"></span>
+        <span class="live-midnight-mark live-midnight-left" aria-hidden="true"></span>
+        <span class="live-midnight-mark live-midnight-right" aria-hidden="true"></span>
+        <span class="live-hour-mark" style="left:30%" aria-hidden="true"></span>
+        <span class="live-hour-mark" style="left:50%" aria-hidden="true"></span>
+        <span class="live-hour-mark" style="left:70%" aria-hidden="true"></span>
+        <button type="button" class="live-thumb" data-thumb="0" data-role="primary" aria-label="拖动调整时刻"></button>
+        <button type="button" class="live-thumb" data-thumb="1" data-role="relay" hidden aria-label="跨日接力游标"></button>
+      </div>
+      <div class="live-scrub-bubble" aria-hidden="true" hidden></div>
+    </div>
+    <div class="live-ticks" aria-hidden="true">
+      <span class="live-tick-wing live-tick-wing-l" title="前一日 21:00">−3h</span>
+      <span class="live-tick-mid" style="left:10%">00:00</span>
+      <span style="left:30%">06:00</span>
+      <span style="left:50%">12:00</span>
+      <span style="left:70%">18:00</span>
+      <span class="live-tick-mid" style="left:90%">24:00</span>
+      <span class="live-tick-wing live-tick-wing-r" title="次日 03:00">+3h</span>
+    </div>
     <div class="live-playback">
       <div role="group" aria-label="播放方向"><button type="button" data-rate="-1">◀ 倒放</button><button type="button" data-rate="0" title="空格：暂停或继续">暂停</button><button type="button" data-rate="1">正放 ▶</button></div>
       <select id="live-speed" aria-label="播放速度"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option><option value="64">64×（不推荐）</option><option value="128">128×（不推荐）</option></select>

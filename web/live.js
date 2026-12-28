@@ -16,6 +16,7 @@ const liveTimeline = (() => {
   const dateInput = document.querySelector('#live-date');
   const timeInput = document.querySelector('#live-time');
   const slider = document.querySelector('#live-range');
+  const scrubberEl = document.querySelector('#live-scrubber');
   const speedInput = document.querySelector('#live-speed');
   const directionButtons = [...clock.querySelectorAll('[data-rate]')];
   const day = 86400000;
@@ -255,6 +256,7 @@ const liveTimeline = (() => {
     if (document.activeElement !== timeInput) timeInput.value = time;
     slider.value = (t - midnight(date)) / 1000;
     slider.setAttribute('aria-valuetext', date + ' ' + time + ' \u5317\u4eac\u65f6\u95f4');
+    scrubber.sync(t, date);
     for (const button of directionButtons) {
       button.setAttribute('aria-pressed', Number(button.dataset.rate) === direction);
     }
@@ -338,7 +340,7 @@ const liveTimeline = (() => {
     const target = event.target;
     if (!(target instanceof Element) || target.isContentEditable || target.closest('dialog')) return;
     const control = target.closest('input, textarea, select, button, a[href], summary, [role="button"], [role="textbox"]');
-    if (control && control !== slider && !directionButtons.includes(control)) return;
+    if (control && control !== slider && !directionButtons.includes(control) && !control.classList.contains('live-thumb')) return;
     event.preventDefault();
     if (!event.repeat) setClock(now(), direction === 0 ? resumeDirection : 0);
   });
@@ -364,6 +366,16 @@ const liveTimeline = (() => {
     };
     input.onblur = () => requestAnimationFrame(render);
   }
+  const scrubber = typeof createTimelineScrubber === 'function'
+    ? createTimelineScrubber({
+        root: scrubberEl,
+        dateInput,
+        getTime: now,
+        setTime: nextMs => setClock(nextMs, direction),
+        iso,
+        midnight
+      })
+    : {sync() {}, get dragging() { return false; }, get handles() { return []; }};
   // A drag keeps its starting date even if fast playback crosses midnight.
   let dragDate;
   slider.onpointerdown = () => { dragDate = dateInput.value; };
@@ -394,6 +406,7 @@ const liveTimeline = (() => {
     },
     get playbackRate() { return direction*speed; },
     get playing() { return direction !== 0; },
+    get scrubberHandles() { return scrubber.handles; },
     jump(time) { setClock(time, 0); },
     playAt(time, playbackSpeed = 1) { speed = playbackSpeed; speedInput.value = String(playbackSpeed); setClock(time, 1); },
     replay(time) { speed = 8; speedInput.value = '8'; setClock(time, 1); },
