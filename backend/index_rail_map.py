@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Index line extents and station positions in the offline vector tiles."""
 import collections
+from contextlib import closing
 import gzip
 import json
 import math
@@ -208,7 +209,7 @@ def distance_to_tiles(point, tiles):
 
 
 def route_tail(train, tiles):
-    with sqlite3.connect(ROOT / 'data/trains.sqlite') as db:
+    with closing(sqlite3.connect(ROOT / 'data/trains.sqlite')) as db:
         row = db.execute("SELECT path FROM shapes JOIN trips ON shape=shapes.id WHERE number=?", (train,)).fetchone()
     if not row:
         return []

@@ -1,4 +1,5 @@
 """Pure unit tests for the modular `osm_routing` package (no snapshot required)."""
+from contextlib import closing
 import json
 import lzma
 import math
@@ -261,7 +262,7 @@ class OsmRoutingModularUnitTest(unittest.TestCase):
             # - T3 overlaps in clock time (12:11..12:15) ONLY on 20261228 (disjoint day) -> T3 keeps base plat_1!
             tr_db = tdir / 'trains.sqlite'
             rel_db = tdir / 'relations.sqlite'
-            with sqlite3.connect(tr_db) as db:
+            with closing(sqlite3.connect(tr_db)) as db, db:
                 db.executescript("""
                     CREATE TABLE stops(id TEXT, name TEXT, lat REAL, lon REAL);
                     CREATE TABLE dates(service TEXT, date TEXT, kind INTEGER);
@@ -291,7 +292,7 @@ class OsmRoutingModularUnitTest(unittest.TestCase):
             ]
             base_ds = geometry.polyline_cum_m(base_coords)
             stop_d = base_ds[6]
-            with sqlite3.connect(rel_db) as rdb:
+            with closing(sqlite3.connect(rel_db)) as rdb, rdb:
                 rdb.execute('CREATE TABLE profiles(trip TEXT, anchors BLOB)')
                 ablob = geometry.pack_blob([0.0, round(stop_d, 2), round(base_ds[-1], 2)])
                 rdb.executemany('INSERT INTO profiles VALUES(?,?)', [('T1', ablob), ('T2', ablob), ('T3', ablob)])
@@ -350,7 +351,7 @@ class OsmRoutingModularUnitTest(unittest.TestCase):
 
             tr_db = tdir / 'trains.sqlite'
             rel_db = tdir / 'relations.sqlite'
-            with sqlite3.connect(tr_db) as db:
+            with closing(sqlite3.connect(tr_db)) as db, db:
                 db.executescript("""
                     CREATE TABLE stops(id TEXT, name TEXT, lat REAL, lon REAL);
                     CREATE TABLE trips(id TEXT, number TEXT, service TEXT, shape TEXT);
@@ -373,7 +374,7 @@ class OsmRoutingModularUnitTest(unittest.TestCase):
             disp_ds = geometry.polyline_cum_m(disp_coords)
             shape_coords = [p(3500, 0), p(4000, 0), p(5500, 0), p(7200, 0), p(8500, 0), p(11000, 0), p(15000, 0)]
             shape_ds = [round(10000.0 + d, 2) for d in geometry.polyline_cum_m(shape_coords)]
-            with sqlite3.connect(rel_db) as rdb:
+            with closing(sqlite3.connect(rel_db)) as rdb, rdb:
                 rdb.execute('CREATE TABLE profiles(trip TEXT, anchors BLOB)')
                 rdb.execute('INSERT INTO profiles VALUES(?,?)', ('G950T', geometry.pack_blob([None, 10000.0, shape_ds[-1]])))
 

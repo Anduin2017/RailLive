@@ -7,7 +7,8 @@ import json
 import math
 
 from corridor_paths import CorridorNetwork
-from departure_paths import CONVENTIONAL_LINES, conventional_trips, emu_prefixes, high_speed_trips, inherited_shapes, trip_first_days
+from departure_paths import CONVENTIONAL_LINES, conventional_trips, high_speed_trips, inherited_shapes, trip_first_days
+from train_classes import plausible_leg_average_kmh
 from train_relations import metres, point, seconds, unpack
 
 
@@ -92,10 +93,11 @@ def infer_routes(src, out):
         coords, legs = [], []
         fast = trip in high_speed
         is_ordinary = trip in ordinary
+        max_avg_kmh = plausible_leg_average_kmh(number, first_days.get(trip, ''), is_ordinary=is_ordinary)
         for (station,_,dep),(dest,arr,_) in zip(calls[trip],calls[trip][1:]):
             line = CONVENTIONAL_LINES.get(frozenset((station,dest))) if is_ordinary else None
             result = segment(station,dest,line,fast,is_ordinary)
-            if not result or arr<=dep or result[1]*3.6/(arr-dep)>(350 if number[:1] in emu_prefixes(first_days.get(trip,'')) else 200):
+            if not result or arr<=dep or result[1]*3.6/(arr-dep)>max_avg_kmh:
                 legs.append(None)
                 continue
             part, _, donor = result

@@ -1,4 +1,5 @@
 """Unit tests for segment train-number switching and calibrated train kinematics."""
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -15,7 +16,7 @@ class SegmentNumberAndMotionTests(unittest.TestCase):
     def test_trip_number_changes_matches_timetable_semantics(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / 'trains.sqlite'
-            with sqlite3.connect(db_path) as db:
+            with closing(sqlite3.connect(db_path)) as db, db:
                 db.executescript("""
                     CREATE TABLE trips(id TEXT PRIMARY KEY, number TEXT, service TEXT, shape TEXT);
                     CREATE TABLE times(trip TEXT, station TEXT, seq INTEGER, arrival TEXT, departure TEXT,
