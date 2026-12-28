@@ -102,6 +102,7 @@
   <script defer src="./station-isochrone.js"></script>
   <script defer src="./station-pair-core.js"></script>
   <script defer src="./station-pair.js"></script>
+  <script defer src="./station-pair-picker.js"></script>
   <script defer src="./station-view.js"></script>
   <script defer src="./gps-locate.js"></script>
   <script defer src="./spotter.js"></script>
@@ -117,6 +118,7 @@
   <div id="gps-status" class="gps-status" role="status" aria-live="polite" hidden></div>
   <div id="gps-train-pill" class="gps-train-pill" role="region" aria-label="附近同向列车" hidden></div>
   <div id="spotter-pick-banner" class="spotter-pick-banner" role="status" aria-live="polite" hidden></div>
+  <div id="pair-pick-banner" class="spotter-pick-banner pair-pick-banner" role="status" aria-live="polite" hidden></div>
   <div id="quick-toast" class="quick-toast" role="status" aria-live="polite" hidden></div>
   <div id="routing-debug-pill" class="routing-debug-pill" role="status" hidden></div>
   <div class="basemap-control">
@@ -201,6 +203,10 @@
     <header>
       <h1>中国铁路实况</h1>
     </header>
+    <div class="search-mode-tabs" role="group" aria-label="查询模式">
+      <button type="button" class="search-mode-tab" data-search-mode="single" aria-pressed="true">查车 / 站 / 线</button>
+      <button type="button" class="search-mode-tab" data-search-mode="pair" aria-pressed="false">站到站 · 多径路</button>
+    </div>
     <form id="search" role="search">
       <label for="query">车次、车站或线路</label>
       <div class="searchbox">
@@ -208,6 +214,7 @@
         <button type="submit">搜索</button>
       </div>
     </form>
+    <div id="pair-home-picker" class="pair-home-picker" hidden></div>
     <div id="quick-access-strip" class="quick-access-strip" aria-label="收藏与最近查看" hidden></div>
     <div id="showcase-strip" class="showcase-strip" aria-label="2m 实景奇观直达"></div>
     <div class="station-panel-switch" role="group" aria-label="车站信息">

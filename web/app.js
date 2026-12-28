@@ -268,7 +268,8 @@ searchToggle.onclick = () => {
   if (open) {
     setPanelWindow('search');
     if (typeof quickAccess !== 'undefined') quickAccess.renderStrip();
-    query.focus({preventScroll: true});
+    if (typeof stationPairPicker !== 'undefined') stationPairPicker.setSearchMode('single', true);
+    else query.focus({preventScroll: true});
   }
 };
 
@@ -434,6 +435,7 @@ function runStandardSearch(term, stationPosition) {
 form.onsubmit = event => { event.preventDefault(); search(query.value); };
 function clearMapSelection(resetShare = true) {
   if (typeof railSpotter !== 'undefined') railSpotter.clear();
+  if (typeof stationPairPicker !== 'undefined') stationPairPicker.cancelPicking(false);
   if (resetShare) syncShareState(null);
   setPanelWindow('closed');
   const pairActive = typeof stationPair !== 'undefined' && stationPair.active;
@@ -734,6 +736,7 @@ async function start() {
     setupBasemaps(layers,scenerySource);
     gpsLocate.install();
     if (typeof railSpotter !== 'undefined') railSpotter.install();
+    if (typeof stationPairPicker !== 'undefined') stationPairPicker.install();
     if (typeof themeControl !== 'undefined') themeControl.applyToMap(map);
     refreshRoute();
     const params = new URLSearchParams(location.search);
@@ -762,6 +765,7 @@ async function start() {
   map.on('click', event => {
     if (dragged || (event.originalEvent?.button ?? 0) !== 0) return;
     if (typeof railSpotter !== 'undefined' && railSpotter.handleMapClick(event)) return;
+    if (typeof stationPairPicker !== 'undefined' && stationPairPicker.handleMapClick(event)) return;
     if (typeof stationIsochrone !== 'undefined' && stationIsochrone.handleMapClick(event)) return;
     if (typeof stationPair !== 'undefined' && stationPair.handleMapClick(event)) return;
     const hitLayers = ['selected-station-ring', 'selected-station-name', ...[...stationSymbols.nameLayers].reverse(), 'trip-stop-name', 'trip-stop-number', 'trip-stop', ...[...stationSymbols.baseLayers].reverse()].filter(id => map.getLayer(id));

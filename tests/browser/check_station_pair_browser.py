@@ -18,12 +18,42 @@ async def check_desktop(ev, wait):
 
 
 async def _run_desktop(ev, wait):
-    # 1. Search box pair query: "南京南 成都东" -> multi-corridor discovery (North via Zhengzhou/Xi'an vs South via Hefei/Hankou)
+    # 0. Home dual-box Origin/Destination picker with live autocomplete + auto-focus + auto-submit
     await ev("liveTimeline.jump(liveTimeline.midnight('2026-12-28') + 10 * 3600 * 1000)")
+    await ev("document.querySelector('[data-search-mode=pair]').click()")
+    await wait("document.querySelector('#sidebar').dataset.searchMode === 'pair' && !document.querySelector('#pair-home-picker').hidden && document.querySelector('#search').hidden")
+    assert await ev("document.querySelectorAll('.pair-preset-chip').length >= 3")
+
+    # Test map click-to-pick mode activation & Escape cancel
+    await ev("document.querySelector('#home-pair-from-pin').click()")
+    await wait("stationPairPicker.picking === 'from' && !document.querySelector('#pair-pick-banner').hidden")
+    await ev("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))")
+    await wait("!stationPairPicker.picking && document.querySelector('#pair-pick-banner').hidden")
+
+    # Type '南京南' in origin -> select via keyboard Enter -> auto-focuses destination box!
     await ev("""(() => {
-      const q = document.querySelector('#query');
-      q.value = '南京南 成都东';
-      document.querySelector('#search').dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+      const inp = document.querySelector('#home-pair-from');
+      inp.focus();
+      inp.value = '南京南';
+      inp.dispatchEvent(new Event('input', {bubbles: true}));
+    })()""")
+    await wait("document.querySelectorAll('#pair-home-picker .pair-dual-option').length >= 1")
+    await ev("""(() => {
+      const inp = document.querySelector('#home-pair-from');
+      inp.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    })()""")
+    assert await ev("document.activeElement?.id === 'home-pair-to'")
+
+    # Type '成都东' in destination -> click candidate -> auto-submits immediately!
+    await ev("""(() => {
+      const inp = document.querySelector('#home-pair-to');
+      inp.value = '成都东';
+      inp.dispatchEvent(new Event('input', {bubbles: true}));
+    })()""")
+    await wait("document.querySelectorAll('#pair-home-picker .pair-dual-option').length >= 1")
+    await ev("""(() => {
+      const opt = [...document.querySelectorAll('#pair-home-picker .pair-dual-option')].find(b => b.textContent.includes('成都东'));
+      opt.click();
     })()""")
     await wait("typeof stationPair !== 'undefined' && stationPair.active && stationPair.state && !stationPair.state.scanning && stationPair.state.corridors.length >= 2")
 
@@ -42,6 +72,33 @@ async def _run_desktop(ev, wait):
     assert nkh_icw['corridorCount'] >= 2 and nkh_icw['routeFeatures'] == nkh_icw['corridorCount'], nkh_icw
     assert nkh_icw['endpointFeatures'] == 2, nkh_icw
     assert 'from=' in nkh_icw['url'] and 'to=' in nkh_icw['url'], nkh_icw
+
+    # 1b. In-place '改起止' editor inside result panel switches destination to 重庆北 cleanly
+    await ev("document.querySelector('#pair-edit-btn').click()")
+    await wait("Boolean(document.querySelector('#result-pair-to')) && document.querySelector('#result-pair-from').value === '南京南'")
+    await ev("""(() => {
+      const inp = document.querySelector('#result-pair-to');
+      inp.focus();
+      inp.value = '重庆北';
+      inp.dispatchEvent(new Event('input', {bubbles: true}));
+    })()""")
+    await wait("document.querySelectorAll('.pair-result-editor .pair-dual-option').length >= 1")
+    await ev("""(() => {
+      const opt = [...document.querySelectorAll('.pair-result-editor .pair-dual-option')].find(b => b.textContent.includes('重庆北'));
+      opt.click();
+    })()""")
+    await wait("stationPair.active && stationPair.state?.to?.name === '重庆北' && !stationPair.state.scanning")
+    assert await ev("document.querySelector('#panel h2')?.textContent") == '南京南 → 重庆北'
+
+    # Return to '南京南 成都东' via single search box pair query to verify text-shortcut path too
+    await ev("document.querySelector('#search-toggle').click()")
+    await wait("document.querySelector('#sidebar').dataset.searchMode === 'single'")
+    await ev("""(() => {
+      const q = document.querySelector('#query');
+      q.value = '南京南 成都东';
+      document.querySelector('#search').dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+    })()""")
+    await wait("stationPair.active && stationPair.state?.to?.name === '成都东' && !stationPair.state.scanning && stationPair.state.corridors.length >= 2")
 
     # 2. Click first corridor card -> filters train list & dims non-selected corridors on map
     await ev("document.querySelector('.pair-corridor-card').click()")
@@ -128,6 +185,28 @@ async def _run_desktop(ev, wait):
 async def check_mobile(ev, wait):
     try:
         await ev("themeControl.setPreference('dark'); true")
+        # Verify home dual picker & autocomplete on 390x844 mobile dark + map-pick auto-folds sidebar
+        await ev("document.querySelector('[data-search-mode=pair]').click()")
+        await wait("!document.querySelector('#pair-home-picker').hidden")
+        await ev("""(() => {
+          const inp = document.querySelector('#home-pair-from');
+          inp.focus();
+          inp.value = '南京';
+          inp.dispatchEvent(new Event('input', {bubbles: true}));
+        })()""")
+        await wait("document.querySelectorAll('#pair-home-picker .pair-dual-option').length >= 2")
+        picker_mob = await ev("""(() => ({
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+          options: document.querySelectorAll('#pair-home-picker .pair-dual-option').length,
+        }))()""")
+        assert not picker_mob['overflowX'] and picker_mob['options'] >= 2, picker_mob
+
+        # Mobile map-pick automatically folds sidebar so user can tap the map, then Escape restores sidebar
+        await ev("document.querySelector('#home-pair-from-pin').click()")
+        await wait("stationPairPicker.picking === 'from' && document.querySelector('#sidebar').hidden")
+        await ev("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))")
+        await wait("!stationPairPicker.picking && !document.querySelector('#sidebar').hidden")
+
         await ev("stationPair.openByNames('南京南', '成都东', {explicit: true, arrow: true, dateStr: '2026-12-28'}); true")
         await wait("stationPair.active && stationPair.state && !stationPair.state.scanning && stationPair.state.corridors.length >= 2")
         await asyncio.sleep(0.25)

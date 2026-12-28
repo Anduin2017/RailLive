@@ -302,6 +302,17 @@ if (typeof document !== 'undefined') {
       swapBtn.id = 'pair-swap-btn';
       swapBtn.title = `切换为 ${state.to.name} → ${state.from.name}`;
 
+      if (typeof stationPairPicker !== 'undefined') {
+        const editBtn = action(toolbar, state.editorOpen ? '收起' : '改起止', () => {
+          state.editorOpen = !state.editorOpen;
+          if (!state.editorOpen) stationPairPicker.cancelPicking(false);
+          renderPanel();
+        }, 'pair-edit-btn');
+        editBtn.id = 'pair-edit-btn';
+        editBtn.setAttribute('aria-expanded', String(Boolean(state.editorOpen)));
+        editBtn.title = '原地修改出发站或到达站（支持联想与地图点选）';
+      }
+
       const dateInput = document.createElement('input');
       dateInput.type = 'date';
       dateInput.id = 'pair-date-input';
@@ -318,6 +329,18 @@ if (typeof document !== 'undefined') {
       const stationLinks = el('div', null, toolbar, 'pair-station-links');
       action(stationLinks, state.from.name, () => showStation(state.from.id), 'pair-link-btn');
       action(stationLinks, state.to.name, () => showStation(state.to.id), 'pair-link-btn');
+
+      if (state.editorOpen && typeof stationPairPicker !== 'undefined') {
+        const editorWrap = el('div', null, panel, 'pair-result-editor');
+        const picker = stationPairPicker.createDualPicker({
+          idPrefix: 'result-pair',
+          initialFrom: state.from,
+          initialTo: state.to,
+          dateStr: state.dateStr,
+          submitLabel: '重新对比'
+        });
+        editorWrap.append(picker.el);
+      }
 
       const summary = el('div', null, panel, 'pair-summary');
       if (!state.trains.length) {
@@ -676,6 +699,7 @@ if (typeof document !== 'undefined') {
           extended: intersected.extended,
           corridors: [],
           corridorsExpanded: false,
+          editorOpen: false,
           classFilter: 'all',
           sortBy: 'dep',
           selectedCorridor: null,

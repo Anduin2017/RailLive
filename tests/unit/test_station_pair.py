@@ -301,12 +301,17 @@ process.stdout.write('OK\n');
         index_html = (ROOT / 'web/index.html').read_text(encoding='utf-8')
         self.assertIn('./station-pair-core.js', index_html)
         self.assertIn('./station-pair.js', index_html)
+        self.assertIn('./station-pair-picker.js', index_html)
+        self.assertIn('data-search-mode="pair"', index_html)
+        self.assertIn('id="pair-pick-banner"', index_html)
 
         app_js = (ROOT / 'web/app.js').read_text(encoding='utf-8')
         self.assertIn("stationPair.parseQuery", app_js)
         self.assertIn("stationPair.openByNames", app_js)
         self.assertIn("stationPair.handleMapClick", app_js)
         self.assertIn("stationPair.clear()", app_js)
+        self.assertIn("stationPairPicker.install()", app_js)
+        self.assertIn("stationPairPicker.handleMapClick", app_js)
 
         station_view = (ROOT / 'web/station-view.js').read_text(encoding='utf-8')
         self.assertIn('open-station-pair', station_view)
@@ -315,10 +320,46 @@ process.stdout.write('OK\n');
         app_css = (ROOT / 'web/app.css').read_text(encoding='utf-8')
         self.assertIn('.pair-corridor-card', app_css)
         self.assertIn('.pair-inline-picker', app_css)
+        self.assertIn('.pair-dual-picker', app_css)
+        self.assertIn('.search-mode-tabs', app_css)
 
         theme_css = (ROOT / 'web/theme.css').read_text(encoding='utf-8')
         self.assertIn(':root[data-theme=dark] .pair-corridor-card', theme_css)
         self.assertIn(':root[data-theme=dark] .pair-row', theme_css)
+        self.assertIn(':root[data-theme=dark] .pair-dual-row', theme_css)
+
+    def test_dual_picker_candidate_filtering_and_keyboard_stepping(self):
+        node_code = r"""
+const assert = require('node:assert/strict');
+const pk = require(process.argv[1]);
+
+assert.ok(Array.isArray(pk.PAIR_HOT_PRESETS) && pk.PAIR_HOT_PRESETS.length >= 3);
+
+const filtered = pk.filterStationCandidates([
+  {id: 'NKH', name: '南京南'},
+  {id: 'NJH', name: '南京'},
+  {id: 'NKH', name: '南京南'}, // duplicate
+  {id: 'ghost', name: '南京北', sourceOnly: true}, // sourceOnly excluded
+  {id: 'ICW', name: '成都东'}, // excluded opposite station
+], 'ICW', 6);
+assert.deepEqual(filtered.map(s => s.id), ['NKH', 'NJH']);
+
+// Keyboard highlight stepping wraps cleanly in both directions
+assert.equal(pk.stepPickerHighlight(-1, 1, 4), 0);
+assert.equal(pk.stepPickerHighlight(-1, -1, 4), 3);
+assert.equal(pk.stepPickerHighlight(3, 1, 4), 0);
+assert.equal(pk.stepPickerHighlight(0, -1, 4), 3);
+assert.equal(pk.stepPickerHighlight(0, 1, 0), -1);
+
+process.stdout.write('OK\n');
+"""
+        proc = subprocess.run(
+            ['node', '-e', node_code, str(ROOT / 'web/station-pair-picker.js')],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(proc.stdout.strip(), 'OK')
 
 
 if __name__ == '__main__':

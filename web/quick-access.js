@@ -299,7 +299,8 @@ if (typeof document !== 'undefined') {
       const resolved = resolveShortcutAction(event, {
         inDialog,
         inEditable: isEditableTarget(event.target),
-        pickingSpot: typeof railSpotter !== 'undefined' && Boolean(railSpotter.picking),
+        pickingSpot: (typeof railSpotter !== 'undefined' && Boolean(railSpotter.picking))
+          || (typeof stationPairPicker !== 'undefined' && Boolean(stationPairPicker.picking)),
         theaterMode: typeof theaterMode !== 'undefined' && Boolean(theaterMode.active),
         panelWindow: sidebarEl?.dataset.window || 'closed',
         queryFocused: Boolean(queryEl && document.activeElement === queryEl)
@@ -310,6 +311,7 @@ if (typeof document !== 'undefined') {
       switch (resolved.action) {
         case 'focus-search':
           if (typeof setPanelWindow === 'function') setPanelWindow('search');
+          if (typeof stationPairPicker !== 'undefined') stationPairPicker.setSearchMode('single', false);
           renderStrip();
           if (queryEl) {
             queryEl.focus({preventScroll: true});
