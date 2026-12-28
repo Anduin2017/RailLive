@@ -199,11 +199,34 @@ function showTrip(id, serviceDate, liveLine = false, focusView = followView.trip
     const label = formatTrainNumbers(trip);
     const endpoints = [trip.origin, trip.destination].filter(Boolean).join(' → ');
     syncShareState({train: label}, `${label}${endpoints ? `（${endpoints}）` : ''}${pageBrandSuffix}`);
-    section(label, true);
+    section(label, true, {kind: 'train', id: trip.id, label, sub: endpoints});
     trip.liveLine = liveLine;
     el('p', endpoints, panel);
     if (trip.inferredLegs || trip.displayLegs.length) el('small', '轨迹可能和实际不符，仅供参考。', panel, 'meta');
     trip.matchedPath = matchTrainPath(trip);
+    if (typeof lineDiagram !== 'undefined' && typeof extractTripDiagramLines === 'function') {
+      const diagLines = extractTripDiagramLines(trip);
+      if (diagLines.length === 1) {
+        const entry = el('div', null, panel, 'trip-diagram-entry');
+        const btn = action(entry, `查看本线运行图 · ${diagLines[0].name}`, () => {
+          void lineDiagram.openForTripLine(diagLines[0].name, trip, serviceDate);
+        }, 'line-diagram-open-btn trip-diagram-btn');
+        btn.id = 'open-trip-diagram';
+        btn.dataset.tripDiagramLine = diagLines[0].name;
+      } else if (diagLines.length > 1) {
+        const entry = el('div', null, panel, 'trip-diagram-entry trip-diagram-strip');
+        el('span', '本线运行图', entry, 'trip-diagram-label');
+        const chips = el('div', null, entry, 'trip-diagram-chips');
+        for (const [idx, dl] of diagLines.entries()) {
+          const btn = action(chips, dl.name, () => {
+            void lineDiagram.openForTripLine(dl.name, trip, serviceDate);
+          }, 'trip-diagram-chip');
+          if (idx === 0) btn.id = 'open-trip-diagram';
+          btn.dataset.tripDiagramLine = dl.name;
+          btn.title = `打开 ${dl.name} 运行图并高亮 ${label}`;
+        }
+      }
+    }
     setRoute(trip, focusView);
     if (routingDebug && trip._debugSummary) {
       const s = trip._debugSummary;
@@ -328,14 +351,18 @@ function showLine(name, origin = '', station = null, focusView = followView.line
     }
     return line;
   }, line => {
+    let lineEntity = null;
     if (!line.mapUnresolved) {
       const shareKey = line.missingEid && /^[0-9a-f]{32}$/.test(name) ? name : line.name;
       const curParams = new URLSearchParams(location.search);
       const wantDiag = curParams.get('diagram') === '1';
       const wantDate = wantDiag && /^\d{4}-\d{2}-\d{2}$/.test(curParams.get('date') || '') ? curParams.get('date') : null;
       syncShareState({line: shareKey, ...(wantDiag ? {diagram: '1'} : {}), ...(wantDate ? {date: wantDate} : {})}, `${line.name}${pageBrandSuffix}`);
+      const pts = line.points || [];
+      const lineSub = pts.length >= 2 ? `${pts[0].name} → ${pts.at(-1).name}` : (line.railType || '');
+      lineEntity = {kind: 'line', id: shareKey, label: line.name, sub: lineSub};
     }
-    section(line.name, !line.mapUnresolved);
+    section(line.name, !line.mapUnresolved, lineEntity);
     if (!line.points?.length) setLineRoute(line, []);
     if (line.mapUnresolved) {
       if (focusView && line.mapBounds) fit(line.mapBounds);

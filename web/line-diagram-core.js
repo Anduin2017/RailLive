@@ -509,6 +509,165 @@ function hitTestDiagram(trains, queryPxX, queryPxY, xOfTime, yOfKm, maxPx = 9) {
 }
 
 
+// Rank canonical railway lines traversed by a trip using its matched 2m path & motionLines.
+// Returns up to maxLines entries sorted by matched distance: [{name, km, startAt, endAt}].
+function extractTripDiagramLines(trip, motionSectionsFn = null, maxLines = 4) {
+  const candidates = trip?.motionLines;
+  if (!Array.isArray(candidates) || !candidates.length) return [];
+  const resolveSections = typeof motionSectionsFn === 'function'
+    ? motionSectionsFn
+    : (typeof motionSections === 'function' ? motionSections : null);
+
+  const byName = new Map();
+  if (resolveSections && trip.matchedPath?.path) {
+    const sections = resolveSections(trip.matchedPath.path, candidates) || [];
+    for (const sec of sections) {
+      const name = sec?.line?.name;
+      if (!name) continue;
+      const spanM = Math.max(0, (sec.end - sec.start) * (sec.ratio || 1));
+      if (!(spanM > 0)) continue;
+      let agg = byName.get(name);
+      if (!agg) {
+        agg = {name, meters: 0, startAt: sec.start, endAt: sec.end, intervals: []};
+        byName.set(name, agg);
+      }
+      agg.meters += spanM;
+      agg.intervals.push([sec.start, sec.end]);
+      if (sec.start < agg.startAt) agg.startAt = sec.start;
+      if (sec.end > agg.endAt) agg.endAt = sec.end;
+    }
+  }
+
+  function mergeIntervals(intervals) {
+    if (!intervals.length) return [];
+    const sorted = [...intervals].sort((a, b) => a[0] - b[0]);
+    const merged = [[sorted[0][0], sorted[0][1]]];
+    for (let i = 1; i < sorted.length; i++) {
+      const last = merged[merged.length - 1];
+      if (sorted[i][0] <= last[1]) last[1] = Math.max(last[1], sorted[i][1]);
+      else merged.push([sorted[i][0], sorted[i][1]]);
+    }
+    return merged;
+  }
+
+  function uncoveredMeters(intervals, covered) {
+    let total = 0;
+    for (const [s, e] of intervals) {
+      let cur = s;
+      for (const [cs, ce] of covered) {
+        if (ce <= cur) continue;
+        if (cs >= e) break;
+        if (cs > cur) total += cs - cur;
+        cur = Math.max(cur, ce);
+        if (cur >= e) break;
+      }
+      if (cur < e) total += e - cur;
+    }
+    return total;
+  }
+
+  let ranked = [...byName.values()]
+    .map(item => ({
+      name: item.name,
+      km: Math.round((item.meters / 1000) * 10) / 10,
+      startAt: item.startAt,
+      endAt: item.endAt,
+      intervals: mergeIntervals(item.intervals)
+    }))
+    .sort((a, b) => b.km - a.km || a.startAt - b.startAt);
+
+  if (ranked.length > 1) {
+    const topKm = ranked[0].km;
+    const minKm = topKm >= 20 ? 5 : 2;
+    const kept = [];
+    let covered = [];
+    for (const item of ranked) {
+      if (item.km < minKm) continue;
+      if (kept.length > 0) {
+        const newM = uncoveredMeters(item.intervals, covered);
+        // Prune parallel/shared-corridor overlaps (e.g. 石济客专线's 德州东-济南西 segment inside 京沪高速线).
+        if (newM < Math.max(12000, item.km * 1000 * 0.2)) continue;
+      }
+      kept.push({name: item.name, km: item.km, startAt: item.startAt, endAt: item.endAt});
+      covered = mergeIntervals(covered.concat(item.intervals));
+    }
+    ranked = kept;
+  } else if (ranked.length === 1) {
+    ranked = ranked[0].km >= 1
+      ? [{name: ranked[0].name, km: ranked[0].km, startAt: ranked[0].startAt, endAt: ranked[0].endAt}]
+      : [];
+  }
+
+  // Fallback for geometry-less or inferred trips: match trip stops against motionLines stations.
+  if (!ranked.length && Array.isArray(trip.stops) && trip.stops.length >= 2) {
+    const stopCoords = trip.stops
+      .filter(s => Number.isFinite(s?.lon) && Number.isFinite(s?.lat))
+      .map(s => [s.lon, s.lat]);
+    if (stopCoords.length >= 2) {
+      const stopMatches = [];
+      for (const ml of candidates) {
+        if (!ml?.name || !Array.isArray(ml.points) || ml.points.length < 2) continue;
+        let matchedStops = 0;
+        let minKm = Infinity, maxKm = -Infinity;
+        for (const [sLon, sLat] of stopCoords) {
+          for (const pt of ml.points) {
+            if (haversineKm(sLon, sLat, pt[0], pt[1]) <= 1.8) {
+              matchedStops++;
+              if (pt[2] < minKm) minKm = pt[2];
+              if (pt[2] > maxKm) maxKm = pt[2];
+              break;
+            }
+          }
+        }
+        if (matchedStops >= 2) {
+          const spanKm = Number.isFinite(minKm) && Number.isFinite(maxKm) ? Math.max(0, maxKm - minKm) : 0;
+          stopMatches.push({name: ml.name, km: Math.round(spanKm * 10) / 10, matchedStops, startAt: 0, endAt: 0});
+        }
+      }
+      stopMatches.sort((a, b) => b.matchedStops - a.matchedStops || b.km - a.km);
+      ranked = stopMatches.map(({name, km, startAt, endAt}) => ({name, km, startAt, endAt}));
+    }
+  }
+
+  return ranked.slice(0, maxLines);
+}
+
+function pickDiagramFocusTrain(trains, focusTrip, targetDateStr) {
+  if (!Array.isArray(trains) || !trains.length || !focusTrip) return null;
+  const tripId = focusTrip.tripId || '';
+  if (tripId) {
+    const exactDay = trains.find(t => t.id === tripId && (!targetDateStr || t.serviceDate === targetDateStr));
+    if (exactDay) return exactDay;
+    const anyDay = trains.find(t => t.id === tripId);
+    if (anyDay) return anyDay;
+  }
+  const numUpper = (focusTrip.trainNumber || '').trim().toUpperCase();
+  if (numUpper) {
+    const tokens = new Set(numUpper.split('/').filter(Boolean));
+    const byNum = trains.find(t => {
+      const disp = (t.displayNumber || '').toUpperCase();
+      if (disp === numUpper) return true;
+      return disp.split('/').some(tok => tokens.has(tok));
+    });
+    if (byNum) return byNum;
+  }
+  return null;
+}
+
+function computeFocusZoomWindow(train) {
+  if (!train || !Number.isFinite(train.firstTime) || !Number.isFinite(train.lastTime)) {
+    return {startSec: 0, endSec: 86400};
+  }
+  const runSpan = Math.max(0, train.lastTime - train.firstTime);
+  if (runSpan >= 4 * 3600) {
+    return {startSec: 0, endSec: 86400};
+  }
+  const targetSpan = 6 * 3600;
+  const center = (train.firstTime + train.lastTime) / 2;
+  const startSec = Math.round(Math.max(0, Math.min(86400 - targetSpan, center - targetSpan / 2)));
+  return {startSec, endSec: startSec + targetSpan};
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     DIAGRAM_ZOOM_PRESETS,
@@ -523,6 +682,9 @@ if (typeof module !== 'undefined' && module.exports) {
     clipSegmentToDay,
     defaultDiagramClassFilter,
     buildDiagramTrains,
-    hitTestDiagram
+    hitTestDiagram,
+    extractTripDiagramLines,
+    pickDiagramFocusTrain,
+    computeFocusZoomWindow
   };
 }

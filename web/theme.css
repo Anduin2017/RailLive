@@ -767,3 +767,90 @@
 :root[data-theme=dark] .spotter-detail-btn:hover {
   background: #1e2d3c;
 }
+
+/* Favorites, Recent History, Shortcuts & Trip Diagram dark theme */
+:root[data-theme=dark] .fav-toggle[aria-pressed=true] {
+  background: #3a2a0f;
+  border-color: #d97706;
+  color: #fcd34d;
+}
+:root[data-theme=dark] .fav-toggle[aria-pressed=true]:hover {
+  background: #4b3613;
+}
+:root[data-theme=dark] .quick-access-strip {
+  border-top-color: #253443;
+}
+:root[data-theme=dark] .quick-access-title {
+  color: #8fa9b8;
+}
+:root[data-theme=dark] .quick-clear-btn {
+  color: #8da6b6;
+}
+:root[data-theme=dark] .quick-clear-btn:hover {
+  background: #1e2e3d;
+  color: #dcebf3;
+}
+:root[data-theme=dark] .quick-chip-wrap {
+  background: #18232f;
+  border-color: #283848;
+}
+:root[data-theme=dark] .quick-chip-wrap:hover {
+  border-color: #3a5166;
+}
+:root[data-theme=dark] .quick-chip {
+  color: #dcebf3;
+}
+:root[data-theme=dark] .quick-chip:hover {
+  background: #213040;
+}
+:root[data-theme=dark] .quick-tag-train {
+  background: #2c1d45;
+  color: #d2adff;
+}
+:root[data-theme=dark] .quick-tag-station {
+  background: #15352c;
+  color: #79e0b5;
+}
+:root[data-theme=dark] .quick-tag-line {
+  background: #382014;
+  color: #ffad78;
+}
+:root[data-theme=dark] .quick-chip-remove {
+  border-left-color: #283848;
+  color: #8ea5b5;
+}
+:root[data-theme=dark] .quick-chip-remove:hover {
+  background: #3b1c22;
+  color: #ff9ca8;
+}
+:root[data-theme=dark] .trip-diagram-strip {
+  background: #15232e;
+  border-color: #273c4d;
+}
+:root[data-theme=dark] .trip-diagram-label {
+  color: #9bc5b7;
+}
+:root[data-theme=dark] .trip-diagram-chip {
+  background: #192b36;
+  border-color: #2d4c5c;
+  color: #9be3c8;
+}
+:root[data-theme=dark] .trip-diagram-chip:hover {
+  background: #1e3d35;
+  border-color: #3ca889;
+}
+:root[data-theme=dark] .quick-toast {
+  background: #0f2a24f2;
+  border-color: #35947a;
+  color: #e9fbf5;
+  box-shadow: 0 5px 20px #00000080;
+}
+:root[data-theme=dark] .about-shortcuts {
+  background: #18232f;
+}
+:root[data-theme=dark] .about-shortcuts kbd {
+  background: #101922;
+  border-color: #324659;
+  color: #8ee0c5;
+  box-shadow: 0 1px 0 #0a1017;
+}

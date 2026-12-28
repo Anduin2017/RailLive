@@ -152,7 +152,12 @@ function renderStation(station) {
   const stationTitle = station.name.endsWith('站') ? station.name : `${station.name}站`;
   const shareKey = station.hasTimetable ? station.name : (station.kid || station.id);
   syncShareState({station: shareKey}, `${stationTitle}${pageBrandSuffix}`);
-  section(station.name, true);
+  section(station.name, true, {
+    kind: 'station',
+    id: station.id || station.kid,
+    label: station.name,
+    sub: station.location || station.teleCode || ''
+  });
   openStationBoard(station);
   if (station.sourceStale) el('p', '原站刷新失败，当前展示上一次成功取得的站卡。', panel, 'meta');
   if (station.pinyin) el('p', station.pinyin, panel, 'station-pinyin');
