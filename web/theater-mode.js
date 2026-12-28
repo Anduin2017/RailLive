@@ -158,7 +158,7 @@ if (typeof document !== 'undefined') {
       hud = document.createElement('aside');
       hud.id = 'theater-hud';
       hud.className = 'theater-hud';
-      hud.setAttribute('aria-label', '剧场调度铭牌');
+      hud.setAttribute('aria-label', '全屏观车控制栏');
       hud.hidden = true;
 
       const mainRow = document.createElement('div');
@@ -211,7 +211,7 @@ if (typeof document !== 'undefined') {
       exitBtn.type = 'button';
       exitBtn.className = 'theater-btn theater-exit-btn';
       exitBtn.textContent = '退出 F';
-      exitBtn.title = '退出纯净观车剧场模式 (F / Esc)';
+      exitBtn.title = '退出全屏观车模式 (F / Esc)';
       exitBtn.onclick = () => setActive(false);
 
       mainRow.append(dot, clockEl, countEl, playBtn, speedBtn, trailsBtn, exitBtn);
