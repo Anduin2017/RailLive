@@ -14,11 +14,11 @@ async def check_normal(ev, wait):
     }))()""")
     assert base == {'pillHidden': True, 'hasTripDebug': False, 'hasRegionDebug': False}, base
 
-    # Open G1211 mid-journey and verify subtle track-source label in the panel note.
+    # Open G1501 mid-journey and verify subtle track-source label in the panel note.
     await ev("""(() => {
-        const t = Date.parse('2026-12-20T09:10:00+08:00');
+        const t = Date.parse('2026-12-28T10:30:00+08:00');
         liveTimeline.jump(t);
-        showTrip('26000G121100', '2026-12-20', false, false);
+        showTrip('26000G150100', '2026-12-28', false, false);
     })()""")
     await wait("document.querySelector('#panel .journey-note') && !document.querySelector('#panel .journey-note').hidden")
     note = await ev("document.querySelector('#panel .journey-note')?.textContent || ''")
@@ -54,8 +54,8 @@ async def check_debug(ev, wait):
     assert vp['hasRegionFallbackLayer'] and vp['trains'] > 0, vp
     assert '视野实况：共' in vp['pillText'] and '回退' in vp['pillText'], vp
 
-    # Select G1211 in debug mode: verify color-coded debug route features, panel summary, and URL preservation.
-    await ev("showTrip('26000G121100', '2026-12-20', false, false)")
+    # Select G1501 in debug mode: verify color-coded debug route features, panel summary, and URL preservation.
+    await ev("showTrip('26000G150100', '2026-12-28', false, false)")
     await wait("Boolean(document.querySelector('#panel .routing-debug-summary'))")
     trip_dbg = await ev("""(() => {
         const feats = map.getSource('selected-route')?._data?.features || [];

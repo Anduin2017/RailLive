@@ -95,16 +95,16 @@ async def check_seo_and_interactive_share(ev, wait):
         configurable: true,
         value: {writeText: async text => { window.__copiedText = text; }},
       });
-      void search('G1211');""")
-    await wait("panel.querySelector('h2')?.textContent==='G1211' && route.features.length>0")
-    assert await ev("new URLSearchParams(location.search).get('train')==='G1211'")
+      void search('G1006');""")
+    await wait("panel.querySelector('h2')?.textContent==='G1006' && route.features.length>0")
+    assert await ev("new URLSearchParams(location.search).get('train')==='G1006'")
     train_title = await ev('document.title')
-    assert train_title.startswith('G1211（') and train_title.endswith('· 中国铁路实况'), train_title
+    assert train_title.startswith('G1006（') and train_title.endswith('· 中国铁路实况'), train_title
 
     await ev("panel.querySelector('.share-link').click()")
     await wait("panel.querySelector('.share-link')?.dataset.copied==='true'")
     assert await ev("panel.querySelector('.share-link').textContent==='已复制'")
-    assert await ev("window.__copiedText===location.href && window.__copiedText.includes('train=G1211')")
+    assert await ev("window.__copiedText===location.href && window.__copiedText.includes('train=G1006')")
 
     # Clearing selection restores default title and removes entity query params.
     await ev('clearMapSelection()')
@@ -135,7 +135,7 @@ async def main(raw_base: str):
 
     # Cold-start deep link: lowercase telegraph code (?station=ohh -> 苏州北)
     async def check_station_code_deeplink(ev, wait):
-        await wait("panel.querySelector('h2')?.textContent==='苏州北' && document.querySelector('#station-board') && !map.isMoving()")
+        await wait("panel.querySelector('h2')?.textContent==='苏州北' && document.querySelector('#panel .station-tabs') && !map.isMoving()")
         assert await ev("document.title==='苏州北站 · 中国铁路实况'")
         assert await ev("new URLSearchParams(location.search).get('station')==='苏州北'")
 

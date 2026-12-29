@@ -30,12 +30,12 @@ async def _run_scenario(ev, wait):
     hidden_initially = await ev("document.querySelector('#quick-access-strip').hidden")
     assert hidden_initially is True, 'Quick access strip must remain hidden when empty'
 
-    # 2. Open G1 (北京南 → 上海虹桥) on 2026-12-28 14:25, verify Favorite button & Trip -> Line Diagram button.
+    # 2. Open G1 (北京西 → 长沙南) on 2026-12-28 14:25, verify Favorite button & Trip -> Line Diagram button.
     await ev("liveTimeline.jump(liveTimeline.midnight('2026-12-28') + (14 * 3600 + 25 * 60) * 1000)")
     await ev("search('G1')")
     await wait("document.querySelector('#panel h2')?.textContent?.includes('G1') || document.querySelectorAll('#panel .result').length > 0")
     await ev("""(() => {
-      const btn = [...document.querySelectorAll('#panel .result')].find(b => b.textContent.includes('北京南') && b.textContent.includes('上海虹桥'));
+      const btn = [...document.querySelectorAll('#panel .result')].find(b => b.textContent.includes('北京西') && b.textContent.includes('长沙南'));
       if (btn) btn.click();
     })()""")
     await wait("!!document.querySelector('#open-trip-diagram') && !!document.querySelector('.fav-toggle')")
@@ -53,7 +53,7 @@ async def _run_scenario(ev, wait):
         recentCount: quickAccess.recent.length,
       };
     })()""")
-    assert trip_state['lineName'] == '京沪高速线', trip_state
+    assert trip_state['lineName'] == '京广高速线', trip_state
     assert trip_state['favPressed'] == 'false', trip_state
     assert trip_state['hasShare'] is True, trip_state
     assert trip_state['recentCount'] >= 1, trip_state
@@ -68,7 +68,7 @@ async def _run_scenario(ev, wait):
     }))()""")
     assert fav_after['pressed'] == 'true' and fav_after['count'] == 1 and fav_after['stored'] == 1, fav_after
 
-    # 4. Click '查看本线运行图 · 京沪高速线' -> opens diagram with G1 auto-pinned & highlighted!
+    # 4. Click '查看本线运行图 · 京广高速线' -> opens diagram with G1 auto-pinned & highlighted!
     await ev("document.querySelector('#open-trip-diagram').click()")
     await wait("lineDiagram.isOpen && !!lineDiagram.data && document.querySelector('.diagram-loading')?.hidden")
     diag_state = await ev("""(() => {
@@ -85,7 +85,7 @@ async def _run_scenario(ev, wait):
     assert diag_state['pinned'], diag_state
     assert 'G1' in (diag_state['trainNum'] or ''), diag_state
     assert diag_state['dirFilter'] == 'down', diag_state
-    assert '京沪高速线' in (diag_state['title'] or ''), diag_state
+    assert '京广高速线' in (diag_state['title'] or ''), diag_state
     assert 'G1' in (diag_state['inspText'] or ''), diag_state
 
     # Close diagram -> underlying G1 trip panel remains intact!
@@ -178,14 +178,14 @@ async def _run_scenario(ev, wait):
       };
     })()""")
     assert not share_check['copiedHasTrain'], share_check
-    assert share_check['copiedLine'] == '京沪高速线' and share_check['copiedDiagram'] == '1', share_check
+    assert share_check['copiedLine'] == '京广高速线' and share_check['copiedDiagram'] == '1', share_check
     assert share_check['currentTrain'] == 'G1', share_check
     await ev("document.querySelector('#line-diagram-dialog .catalog-close').click()")
     await wait("!lineDiagram.isOpen")
 
     # 8b. Stale favorite ID (simulating future timetable rollover) falls back gracefully to search(label) instead of 404 error!
     await ev("""(() => {
-      localStorage.setItem('rails.favorites.v1', JSON.stringify([{kind: 'train', id: 'EXPIRED_TRIP_999', label: 'G1', sub: '北京南 → 上海虹桥'}]));
+      localStorage.setItem('rails.favorites.v1', JSON.stringify([{kind: 'train', id: 'EXPIRED_TRIP_999', label: 'G1', sub: '北京西 → 长沙南'}]));
       quickAccess.install();
       document.querySelector('#search-toggle').click();
     })()""")
