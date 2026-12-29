@@ -8,7 +8,6 @@ const aboutToggle = document.querySelector('#about-toggle');
 const aboutPanel = document.querySelector('#about-panel');
 const sidebarToggle = document.querySelector('#sidebar-toggle');
 const searchToggle = document.querySelector('#search-toggle');
-const stationViewButtons = sidebar.querySelectorAll('[data-station-view]');
 const national = [[69, 18], [135, 56]];
 let panelVersion = 0;
 const defaultPageTitle = document.title;
@@ -72,7 +71,7 @@ const emptyStation = {type:'FeatureCollection',features:[]};
 
 function clearStationHighlight() {
   document.querySelector('#station-board')?.remove();
-  setStationView('details');
+  if (typeof stationIsochrone !== 'undefined' && stationIsochrone.active) stationIsochrone.close();
   if (!selectedStation) return;
   selectedStation=null;
   stationSymbols.select();
@@ -242,17 +241,6 @@ function closeInfoPanel() {
 }
 
 document.querySelector('#sheet-minimize').onclick = closeInfoPanel;
-
-function setStationView(view) {
-  sidebar.dataset.stationView = view;
-  for (const button of stationViewButtons) {
-    button.setAttribute('aria-pressed', String(button.dataset.stationView === view));
-  }
-}
-
-for (const button of stationViewButtons) {
-  button.onclick = () => setStationView(button.dataset.stationView);
-}
 
 sidebarToggle.onclick = () => {
   if (sidebar.dataset.window === 'search') clearMapSelection();
@@ -678,18 +666,6 @@ async function start() {
   map.addControl(new mapboxgl.NavigationControl({showCompass: false}), 'top-right');
   map.addControl(gpsLocate.control, 'top-right');
   if (typeof railSpotter !== 'undefined') map.addControl(railSpotter.control, 'top-right');
-  const syncTopRightClear = () => {
-    let bottom = 68;
-    for (const node of document.querySelectorAll('.basemap-control, .mapboxgl-ctrl-top-right')) {
-      const rect = node.getBoundingClientRect();
-      if (rect.height > 0) bottom = Math.max(bottom, Math.ceil(rect.bottom) + 10);
-    }
-    document.body.style.setProperty('--top-right-clear', bottom + 'px');
-  };
-  const topRightObserver = new ResizeObserver(syncTopRightClear);
-  for (const node of document.querySelectorAll('.basemap-control, .mapboxgl-ctrl-top-right')) topRightObserver.observe(node);
-  window.addEventListener('resize', syncTopRightClear);
-  syncTopRightClear();
   map.addControl(new mapboxgl.ScaleControl({unit: 'metric'}));
   map.addControl(new mapboxgl.AttributionControl({
     customAttribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · 底图与站线 <a href="https://cnrail.geogv.org/zhcn/">中国铁路地图 / CC BY-SA 4.0</a> · 时刻表 <a href="https://github.com/wensimehrp/chinese-railway-gtfs">中国铁路 GTFS / CC BY 4.0</a>'

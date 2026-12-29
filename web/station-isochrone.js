@@ -362,56 +362,66 @@ if (typeof document !== 'undefined') {
       if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
     }
 
-    function ensurePanel() {
+    function ensurePanel(container = null) {
       let panelEl = document.querySelector('#isochrone-panel');
-      if (panelEl) return panelEl;
-      panelEl = document.createElement('section');
-      panelEl.id = 'isochrone-panel';
-      panelEl.className = 'isochrone-panel';
-      panelEl.setAttribute('aria-label', '车站直达可达圈');
-      panelEl.hidden = true;
+      if (!panelEl) {
+        panelEl = document.createElement('section');
+        panelEl.id = 'isochrone-panel';
+        panelEl.setAttribute('aria-label', '车站直达可达圈');
+        panelEl.hidden = true;
 
-      const head = el('div', null, panelEl, 'iso-head');
-      el('strong', '直达可达圈', head, 'iso-title');
-      el('span', '', head, 'iso-progress');
-      const closeBtn = action(head, '×', () => close(), 'iso-close');
-      closeBtn.setAttribute('aria-label', '关闭直达可达圈');
+        const head = el('div', null, panelEl, 'iso-head');
+        el('strong', '直达可达圈', head, 'iso-title');
+        el('span', '', head, 'iso-progress');
+        const closeBtn = action(head, '×', () => close(), 'iso-close');
+        closeBtn.setAttribute('aria-label', '关闭直达可达圈');
 
-      const sliderRow = el('div', null, panelEl, 'iso-slider-row');
-      const sliderLabel = el('label', '出行时长 ', sliderRow, 'iso-slider-label');
-      sliderLabel.htmlFor = 'iso-hours-range';
-      el('b', '4 小时内', sliderLabel, 'iso-hours-val');
+        const sliderRow = el('div', null, panelEl, 'iso-slider-row');
+        const sliderLabel = el('label', '出行时长 ', sliderRow, 'iso-slider-label');
+        sliderLabel.htmlFor = 'iso-hours-range';
+        el('b', '4 小时内', sliderLabel, 'iso-hours-val');
 
-      const slider = document.createElement('input');
-      slider.type = 'range';
-      slider.id = 'iso-hours-range';
-      slider.className = 'iso-range';
-      slider.min = '1';
-      slider.max = '13';
-      slider.step = '1';
-      slider.value = String(maxHours);
-      slider.setAttribute('aria-label', '最大直达旅行时长');
-      slider.oninput = () => {
-        maxHours = Number(slider.value);
-        renderView();
-      };
-      sliderRow.append(slider);
-
-      const filterRow = el('div', null, panelEl, 'iso-filters');
-      filterRow.setAttribute('role', 'group');
-      filterRow.setAttribute('aria-label', '可达圈车种筛选');
-      for (const [id, label] of [['all', '全部直达'], ['fast', '动车组'], ['conv', '普速']]) {
-        const b = action(filterRow, label, () => {
-          classFilter = id;
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.id = 'iso-hours-range';
+        slider.className = 'iso-range';
+        slider.min = '1';
+        slider.max = '13';
+        slider.step = '1';
+        slider.value = String(maxHours);
+        slider.setAttribute('aria-label', '最大直达旅行时长');
+        slider.oninput = () => {
+          maxHours = Number(slider.value);
           renderView();
-        }, 'iso-chip');
-        b.dataset.isoClass = id;
+        };
+        sliderRow.append(slider);
+
+        const filterRow = el('div', null, panelEl, 'iso-filters');
+        filterRow.setAttribute('role', 'group');
+        filterRow.setAttribute('aria-label', '可达圈车种筛选');
+        for (const [id, label] of [['all', '全部直达'], ['fast', '动车组'], ['conv', '普速']]) {
+          const b = action(filterRow, label, () => {
+            classFilter = id;
+            renderView();
+          }, 'iso-chip');
+          b.dataset.isoClass = id;
+        }
+
+        el('div', null, panelEl, 'iso-legend');
+        el('p', '', panelEl, 'iso-summary');
       }
 
-      el('div', null, panelEl, 'iso-legend');
-      el('p', '', panelEl, 'iso-summary');
-
-      document.body.append(panelEl);
+      if (container) {
+        panelEl.className = 'isochrone-panel isochrone-inline';
+        const closeBtn = panelEl.querySelector('.iso-close');
+        if (closeBtn) closeBtn.hidden = true;
+        if (panelEl.parentElement !== container) container.replaceChildren(panelEl);
+      } else {
+        panelEl.className = 'isochrone-panel';
+        const closeBtn = panelEl.querySelector('.iso-close');
+        if (closeBtn) closeBtn.hidden = false;
+        if (panelEl.parentElement !== document.body) document.body.append(panelEl);
+      }
       return panelEl;
     }
 
@@ -466,7 +476,7 @@ if (typeof document !== 'undefined') {
       }
     }
 
-    async function open(station) {
+    async function open(station, container = null) {
       if (!station?.trains?.length) return;
       const coord = station.mapPosition || (hasPosition(station) && toMapCoordinates([station.lon, station.lat]));
       if (!coord) return;
@@ -474,7 +484,7 @@ if (typeof document !== 'undefined') {
       const seq = ++loadSeq;
       active = true;
       document.body.classList.add('isochrone-open');
-      const panelEl = ensurePanel();
+      const panelEl = ensurePanel(container);
       panelEl.hidden = false;
       if (popup) {
         popup.remove();
@@ -486,13 +496,14 @@ if (typeof document !== 'undefined') {
         : '';
       const cacheKey = `${station.id}@${dateStr}`;
 
-      if (typeof setPanelWindow === 'function' && matchMedia('(max-width:680px)').matches) {
+      if (!container && typeof setPanelWindow === 'function' && matchMedia('(max-width:680px)').matches) {
         setPanelWindow('closed');
       }
       if (typeof map !== 'undefined' && map) {
         map.easeTo({
           center: coord,
           zoom: Math.min(map.getZoom(), 5.8),
+          offset: [0, typeof mobileFocusShift === 'function' ? -mobileFocusShift() : 0],
           duration: 500
         });
       }
@@ -587,14 +598,11 @@ if (typeof document !== 'undefined') {
         });
       }
       if (p.id) {
-        action(actions, `从${p.name}出发`, async () => {
-          try {
-            const nextStation = await get('/api/station/' + encodeURIComponent(p.id));
-            if (nextStation?.trains?.length) {
-              if (typeof clearStationHighlight === 'function') clearStationHighlight();
-              void open(nextStation);
-            }
-          } catch {}
+        action(actions, `从${p.name}出发`, () => {
+          close();
+          if (typeof showStation === 'function') {
+            void showStation(p.id, false, 'reach');
+          }
         });
       }
 

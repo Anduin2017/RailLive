@@ -20,8 +20,7 @@ body{margin:0}
 .sidebar[data-window=info] #search,.sidebar[data-window=info]>header{display:none}
 .sidebar[data-window=search] #panel:empty{display:none}
 .sidebar[data-window=info] #panel:empty{display:none}
-.sidebar[data-window=info]:has(>#panel:empty):not(:has(#station-board)){display:none}
-.station-panel-switch{display:none}
+.sidebar[data-window=info]:has(>#panel:empty){display:none}
 header{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 10px}
 .sidebar>header{padding:11px 14px 0}
 h1{font-size:20px;letter-spacing:-.03em;margin:0}
@@ -54,11 +53,19 @@ td button{padding:1px 3px;max-width:100%;text-align:left}
 .stop-number{display:inline-grid;place-items:center;margin-right:5px;min-width:19px;height:19px;padding:0 3px;border-radius:10px;background:#7643b5;color:white;font-size:11px;vertical-align:middle}
 .trip-duration{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:10px 0;padding:8px 10px;border-radius:7px;background:#edf4ed}
 .trip-duration strong{color:#1d5848;font-size:15px;font-variant-numeric:tabular-nums}
-.station-pinyin{margin:0 0 12px;color:#52665b;font-size:12px;letter-spacing:.06em}
-.station-tabs{display:flex;gap:4px;padding:4px;border:1px solid #dce6de;border-radius:9px;background:#edf3ee}
-.station-tabs button{flex:1;min-width:0;padding:6px 2px;border-color:transparent;background:transparent;font-size:12px;font-weight:600}
+.station-pinyin{margin:0 0 8px;color:#52665b;font-size:12px;letter-spacing:.05em}
+.station-tabs{display:flex;gap:3px;padding:3px;border:1px solid #dce6de;border-radius:9px;background:#edf3ee}
+.station-tabs button{flex:1;min-width:0;padding:6px 2px;border-color:transparent;background:transparent;font-size:12px;font-weight:600;white-space:nowrap}
 .station-tabs button[aria-pressed=true]{background:#236553;color:#fff}
-.station-facts{display:flex;flex-wrap:wrap;gap:10px 18px;margin:14px 0;padding:10px 12px;border:1px solid #e0e8df;border-radius:9px;background:#f5f8f4}
+.station-overview-card{margin:10px 0 12px;border:1px solid #e0e8df;border-radius:9px;background:#f5f8f4;overflow:hidden}
+.station-call-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid #e0e8df}
+.station-call-stat{display:flex;align-items:baseline;justify-content:center;gap:5px;padding:7px 4px;border:0;border-radius:0;background:transparent;color:#355246;font-size:12px;font-variant-numeric:tabular-nums}
+.station-call-stat+.station-call-stat{border-left:1px solid #e0e8df}
+.station-call-stat:hover{background:#eaf3ed}
+.station-call-stat strong{font-size:14px;font-weight:700;color:#1b5344}
+.station-call-stat.is-zero{opacity:.55}
+.station-overview-card .station-facts{margin:0;border:0;border-radius:0;background:transparent}
+.station-facts{display:flex;flex-wrap:wrap;gap:10px 18px;margin:12px 0;padding:10px 12px;border:1px solid #e0e8df;border-radius:9px;background:#f5f8f4}
 .station-facts dt,.line-neighbors span{display:block;font-size:11px;color:#52665b}
 .station-facts dd{margin:3px 0 0;font-size:14px;font-weight:650}
 .line-facts dd{white-space:pre-line}
@@ -241,25 +248,15 @@ td button{padding:1px 3px;max-width:100%;text-align:left}
   .live-stop-btn{padding:2px 6px}
 }
 
-.station-board-window{position:fixed;right:16px;top:var(--top-right-clear,118px);width:min(570px,calc(100vw - 414px));aspect-ratio:1 / .618;max-height:calc(100dvh - var(--live-height,145px) - var(--top-right-clear,118px) - 88px);display:flex;flex-direction:column;overflow:hidden;background:#fdfdf9;color:#203632;border:1px solid #b9cdbf;border-radius:12px;box-shadow:0 6px 22px #173d3529}
+.station-board-inline{margin-top:8px;display:flex;flex-direction:column;color:#203632}
 .station-live{min-height:0;flex:1;display:flex;flex-direction:column;font-variant-numeric:tabular-nums}
-.station-live > .meta{margin:4px 10px}
-.board-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:1;min-height:0}
-.board-column{min-height:0;display:flex;flex-direction:column;padding:0 8px 6px}
-.board-column+.board-column{border-left:1px solid #d6e2dc}
+.station-live > .meta{margin:4px 0}
+.board-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;flex:1;min-height:0}
+.board-column{min-width:0;min-height:0;display:flex;flex-direction:column;padding:0}
+.board-column+.board-column{border-left:1px solid #d6e2dc;padding-left:6px}
 .board-column h3{margin:7px 0 3px;font-size:13px;color:#245e50}
 .board-arrivals,.board-departures{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .board-scheduled{grid-column:1/-1;font-weight:600;color:#39584f}
-@media(max-width:680px){
-  .sidebar[data-window=info]:has(#station-board) .station-panel-switch{display:flex;gap:4px;padding:6px}
-  .station-panel-switch button{flex:1;min-height:34px}
-  .station-panel-switch button[aria-pressed=true]{background:#246451;color:white}
-  .station-board-window{position:static;width:auto;aspect-ratio:auto;max-height:none;min-height:0;flex:1;border:0;border-radius:0;box-shadow:none}
-  .sidebar:not([data-station-view=board]) #station-board{display:none}
-  .sidebar[data-station-view=board]:has(#station-board)>#panel{display:none}
-  .sidebar[data-station-view=board]:has(#station-board){height:min(42dvh,calc(100dvh - var(--live-height,145px) - 155px))}
-  .board-column{padding-inline:4px}
-}
 .board-clock{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 8px;padding:8px 10px;border-radius:7px;background:#e8f1ed;color:#264f43;font-size:12px}
 .board-clock time{font-weight:650}
 .station-live .board-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:3px 4px;width:100%;padding:6px;margin:4px 0;border:1px solid #d8e4dc;border-radius:7px;background:white;text-align:left;font-size:13px}
@@ -356,12 +353,13 @@ table .train-number-change{margin-left:6px;vertical-align:middle}
     inset:auto 0 0;z-index:10;width:100%;height:100dvh;max-height:100dvh;border-radius:0;
     padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom)
   }
-  #sidebar[data-window=info] .sheet-tools{display:flex;position:relative;flex:none;height:44px;border-bottom:1px solid #e1e8df}
+  #sidebar[data-window=info] .sheet-tools{display:flex;position:relative;flex:none;height:28px}
   #sheet-handle{width:100%;padding:0;border:0;background:transparent;touch-action:none;user-select:none;cursor:ns-resize}
-  #sheet-handle span{display:block;margin:auto;width:42px;height:5px;border-radius:3px;background:#91a89c}
-  #sheet-minimize{position:absolute;inset:0 0 0 auto;width:44px;display:grid;place-items:center;padding:0;border:0;background:transparent;font-size:24px;line-height:1}
+  #sheet-handle span{display:block;margin:auto;width:38px;height:4px;border-radius:3px;background:#91a89c}
+  #sheet-minimize{position:absolute;inset:0 0 0 auto;width:40px;display:grid;place-items:center;padding:0;border:0;background:transparent;font-size:20px;line-height:1}
   #sheet-minimize:hover{background:#dcebe1}
   #sheet-minimize:focus-visible{outline-offset:-4px}
+  #sidebar[data-window=info] #panel{padding-top:4px}
 }
 
 @media(max-width:680px){
@@ -521,7 +519,6 @@ body.theater-mode .map-panel-tools,
 body.theater-mode .basemap-control,
 body.theater-mode .catalog-dock,
 body.theater-mode #live-clock,
-body.theater-mode .station-board-window,
 body.theater-mode .mapboxgl-ctrl-top-right,
 body.theater-mode #isochrone-panel,
 body.theater-mode #gps-train-pill,
@@ -545,10 +542,10 @@ body.theater-mode #pair-pick-banner {
 .theater-hub-chip:hover{background:#dfeee6}
 
 /* Station Isochrone Reachability Wave (#6) */
-body.isochrone-open .station-board-window{display:none !important}
-.station-iso-entry{margin:6px 0 10px}
 .isochrone-panel{position:fixed;right:17px;bottom:calc(var(--live-height,0px) + 74px);z-index:6;width:min(380px,calc(100vw - 24px));padding:11px 13px;border:1px solid #b9cdbf;border-radius:12px;background:#fdfdf9f5;color:#1c2f29;font-size:12px;font-variant-numeric:tabular-nums;box-shadow:0 8px 26px #14362e2e;backdrop-filter:blur(8px);display:flex;flex-direction:column;gap:8px}
+.isochrone-panel.isochrone-inline{position:static;right:auto;bottom:auto;z-index:auto;width:auto;margin-top:10px;padding:11px 12px;border:1px solid #dce6de;border-radius:9px;background:#f5f8f4;box-shadow:none;backdrop-filter:none}
 .isochrone-panel[hidden]{display:none}
+.iso-close[hidden]{display:none}
 .iso-head{display:flex;align-items:center;gap:8px}
 .iso-title{font-size:13px;color:#174a3c;margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .iso-progress{font-size:11px;font-weight:650;color:#236553;background:#e6f3ed;padding:1px 7px;border-radius:999px;white-space:nowrap}
@@ -577,20 +574,6 @@ body.isochrone-open .station-board-window{display:none !important}
 }
 
 /* Station-to-Station (A -> B) Direct Train & Multi-Corridor Comparison */
-.station-action-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-.station-action-row .line-diagram-open-btn{padding:7px 8px;font-size:12px;white-space:nowrap}
-.pair-inline-picker{margin-top:7px;padding:7px;border:1px solid #cbddd2;border-radius:8px;background:#f5faf7}
-.pair-inline-picker[hidden]{display:none}
-.pair-inline-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px}
-.pair-inline-input{min-width:0;padding:5px 8px;border:1px solid #bdd3c6;border-radius:6px;background:#fff;color:#1b2c26;font-size:12px}
-.pair-inline-go{padding:5px 11px;border:1px solid #236553;border-radius:6px;background:#236553;color:#fff;font-size:12px;font-weight:650;white-space:nowrap}
-.pair-inline-go:hover{background:#1b5243}
-.pair-inline-suggest{margin-top:5px;display:flex;flex-direction:column;gap:3px;max-height:176px;overflow-y:auto}
-.pair-inline-suggest[hidden]{display:none}
-.pair-inline-option{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:5px 8px;border:1px solid #d9e6de;border-radius:6px;background:#fff;color:#1b4539;font-size:12px;font-weight:600;text-align:left}
-.pair-inline-option:hover{background:#e6f3ec;border-color:#9fc6b4}
-.pair-inline-option small{color:#5e7469;font-size:11px;font-weight:500;font-variant-numeric:tabular-nums}
-
 .pair-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0 8px}
 .pair-swap-btn,.pair-edit-btn{padding:4px 9px;border:1px solid #236553;border-radius:7px;background:#eaf4ef;color:#174c3e;font-size:12px;font-weight:650;white-space:nowrap}
 .pair-swap-btn:hover,.pair-edit-btn:hover{background:#d7ebe1}

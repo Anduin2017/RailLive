@@ -314,14 +314,18 @@ process.stdout.write('OK\n');
         self.assertIn("stationPairPicker.handleMapClick", app_js)
 
         station_view = (ROOT / 'web/station-view.js').read_text(encoding='utf-8')
-        self.assertIn('open-station-pair', station_view)
-        self.assertIn('stationPair.createInlinePicker', station_view)
+        self.assertIn("['info', '车站信息']", station_view)
+        self.assertIn("['reach', '通达范围']", station_view)
+        self.assertIn("['timetable', '时刻表']", station_view)
+        self.assertIn("['stats', '统计']", station_view)
+        self.assertNotIn('open-station-pair', station_view)
+        self.assertNotIn('createInlinePicker', station_view)
 
         app_css = (ROOT / 'web/app.css').read_text(encoding='utf-8')
         self.assertIn('.pair-corridor-card', app_css)
-        self.assertIn('.pair-inline-picker', app_css)
         self.assertIn('.pair-dual-picker', app_css)
         self.assertIn('.search-mode-tabs', app_css)
+        self.assertNotIn('.station-panel-switch', app_css)
 
         theme_css = (ROOT / 'web/theme.css').read_text(encoding='utf-8')
         self.assertIn(':root[data-theme=dark] .pair-corridor-card', theme_css)

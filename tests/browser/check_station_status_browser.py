@@ -20,8 +20,11 @@ async def check(ev, wait):
       const p=map.project(stationFeature().geometry.coordinates);
       for(const type of ['mousedown','mouseup','click'])canvas.dispatchEvent(new MouseEvent(type,{
         bubbles:true,button:0,clientX:rect.left+p.x,clientY:rect.top+p.y,view:window}));""")
+    await wait("q('.station-tabs') && q('.station-tabs').children.length===4")
+    assert await ev("q('.station-tabs [aria-pressed=true]').textContent==='车站信息' && !q('#station-board')")
+    await ev("q('[data-station-tab=timetable]').click()")
     await wait("rows('departures').length===10 && rows('arrivals').length===10")
-    assert await ev("q('.station-tabs [aria-pressed=true]').textContent==='概览' && q('.station-tabs').children.length===3 && q('#station-board').contains(rows('arrivals')[0]) && rows('departures')[0].querySelector('.board-scheduled').textContent==='11:33 到 · 11:35 开'")
+    assert await ev("q('.station-tabs [aria-pressed=true]').textContent==='时刻表' && q('#station-board').contains(rows('arrivals')[0]) && rows('departures')[0].querySelector('.board-scheduled').textContent==='11:33 到 · 11:35 开'")
     assert await ev("rows('departures')[0].innerText.includes('G1252') && timers('departures')[0]==='01:31'")
     assert await ev("!rows('arrivals').some(b=>b.innerText.includes('G1252'))")
     assert await ev("timers('arrivals').at(-1)>'10:00' || timers('arrivals').at(-1).length>5")
@@ -42,18 +45,19 @@ async def check(ev, wait):
     assert await ev("rows('arrivals').length===10 && rows('departures').length===10")
     await ev("window.n=rows('arrivals')[0].dataset.event;jump('2026-11-20',0)")
     assert await ev("rows('arrivals')[0].dataset.event===n")
-    await ev("jump('2026-11-19',43190);void showStation('SJP')")
+    await ev("jump('2026-11-19',43190);void showStation('SJP', false, 'timetable')")
     await wait("rows('departures')[0]?.innerText.includes('K157') && timers('departures')[0]==='00:10'")
     assert await ev("!rows('arrivals').some(b=>b.innerText.includes('K157'))")
-    await ev("jump('2026-11-19',7*3600+39*60+15);void showStation('AOH')")
+    await ev("jump('2026-11-19',7*3600+39*60+15);void showStation('AOH', false, 'timetable')")
     await wait("rows('departures').some(b=>b.querySelector('strong').textContent==='D3131')")
     assert await ev("""['D2212','D3131'].map(n=>rows('departures').find(b=>b.querySelector('strong').textContent===n)
       .querySelector('.board-call-kind').textContent).join('/')==='经停/本站始发'""")
-    assert await ev("""(()=>{const r=q('#station-board').getBoundingClientRect();
-      return Math.abs(r.height/r.width-.618)<.01 && rows('arrivals')[0].getBoundingClientRect().right<
+    assert await ev("""(()=>{return rows('arrivals')[0].getBoundingClientRect().right<
         rows('departures')[0].getBoundingClientRect().left})()""")
-    await ev("q('.station-tabs').children[1].click()")
-    assert await ev("rows('departures').length===10 && !!q('.station-trains')")
+    await ev("q('[data-timetable-mode=all]').click()")
+    assert await ev("!q('#station-board') && !!q('.station-trains')")
+    await ev("q('[data-timetable-mode=live]').click()")
+    await wait("rows('departures').length===10")
     await ev("clearMapSelection()")
     assert await ev("!q('#station-board')")
     # A synthetic weekly service checks that take(10) can reach beyond tomorrow.

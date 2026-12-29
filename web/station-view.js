@@ -1,7 +1,18 @@
 'use strict';
 
-function stationOverview(station, body) {
-  const facts = el('dl', null, body, 'station-facts');
+function stationOverview(station, body, onSelectCall = null) {
+  const overviewCard = el('div', null, body, 'station-overview-card');
+  if (station.hasTimetable && station.trains?.length && onSelectCall) {
+    const summary = el('div', null, overviewCard, 'station-call-summary');
+    for (const [call, label] of Object.entries(stationCallLabels)) {
+      const count = station.trains.filter(train => train.kind === call).length;
+      const btn = action(summary, null, () => onSelectCall(call), 'station-call-stat');
+      if (!count) btn.classList.add('is-zero');
+      el('span', label, btn);
+      el('strong', String(count), btn);
+    }
+  }
+  const facts = el('dl', null, overviewCard, 'station-facts');
   const bureaus = [...new Set(station.lines.map(line => line.bureau).filter(Boolean))];
   const regions = [...new Set(station.lines.map(line => line.region).filter(Boolean))];
   for (const [label, value] of [
@@ -103,33 +114,58 @@ function stationOverview(station, body) {
 
 const stationCallLabels = {origin: '始发', through: '经停', terminal: '终到'};
 
-function stationTrainList(trains, body, initialKind = 'all') {
+function stationTimetableTab(station, body, initialMode = 'live', drill = null, statsState = null, onBackToStats = null, onResetAll = null) {
   function orderTime(train) {
     const time = train.arrival || train.departure;
     return time ? showTime(time).slice(0, 5) : '99:99';
   }
-  const rows = [...trains].sort((a, b) => orderTime(a).localeCompare(orderTime(b)));
+  const sourceTrains = drill?.rows ?? station.trains;
+  const rows = [...sourceTrains].sort((a, b) => orderTime(a).localeCompare(orderTime(b)));
+
+  if (drill) {
+    const context = el('div', null, body, 'stats-drilldown');
+    el('strong', drill.label, context);
+    if (statsState?.line) {
+      el('span', `${statsState.lineName} · ${stationLineSides[statsState.side]}`, context);
+    }
+    if (onBackToStats) action(context, '返回统计', onBackToStats);
+    if (onResetAll) action(context, '查看本站全部时刻', onResetAll);
+  }
+
   const filters = el('div', null, body, 'station-filters');
   filters.setAttribute('role', 'group');
-  filters.setAttribute('aria-label', '本站到发类型');
-  const choices = [['all', '全部'], ...Object.entries(stationCallLabels)];
-  const filterButtons = choices.map(([kind, label]) => {
-    const count = kind === 'all' ? rows.length : rows.filter(train => train.kind === kind).length;
-    const button = action(filters, `${label} ${count}`, () => render(kind));
-    return {kind, button};
-  });
-  el('p', '按到站时间排列，始发车按离站时间。次日以列车始发日为准。', body, 'meta');
-  const results = el('div', null, body);
+  filters.setAttribute('aria-label', '时刻表视图与筛选');
 
-  function render(kind) {
-    for (const filter of filterButtons) filter.button.setAttribute('aria-pressed', String(filter.kind === kind));
-    results.replaceChildren();
-    const filtered = kind === 'all' ? rows : rows.filter(train => train.kind === kind);
-    if (!filtered.length) {
-      el('p', '快照中没有符合条件的列车。', results, 'meta');
+  const choices = [];
+  if (!drill) choices.push(['live', '即将到发', null]);
+  choices.push(['all', '全部', rows.length]);
+  for (const [kind, label] of Object.entries(stationCallLabels)) {
+    const count = rows.filter(train => train.kind === kind).length;
+    if (count > 0 || kind === initialMode) choices.push([kind, label, count]);
+  }
+
+  const filterButtons = choices.map(([mode, label, count]) => {
+    const text = count === null ? label : `${label} ${count}`;
+    const button = action(filters, text, () => render(mode));
+    button.dataset.timetableMode = mode;
+    return {mode, button};
+  });
+  const content = el('div', null, body, 'station-timetable-content');
+
+  function render(mode) {
+    for (const filter of filterButtons) filter.button.setAttribute('aria-pressed', String(filter.mode === mode));
+    content.replaceChildren();
+    if (mode === 'live' && !drill) {
+      openStationBoard(station, content);
       return;
     }
-    const table = el('table', null, results, 'station-trains');
+    const filtered = mode === 'all' ? rows : rows.filter(train => train.kind === mode);
+    el('p', '按到站时间排列，始发车按离站时间。次日以列车始发日为准。', content, 'meta');
+    if (!filtered.length) {
+      el('p', '快照中没有符合条件的列车。', content, 'meta');
+      return;
+    }
+    const table = el('table', null, content, 'station-trains');
     const header = el('tr', null, table.createTHead());
     for (const title of ['车次', '始发 → 终到', '到站', '离站']) el('th', title, header);
     const tbody = table.createTBody();
@@ -145,10 +181,11 @@ function stationTrainList(trains, body, initialKind = 'all') {
       el('td', showTime(train.departure), row, 'station-time');
     }
   }
-  render(initialKind);
+  const startMode = drill ? 'all' : initialMode;
+  render(filterButtons.some(f => f.mode === startMode) ? startMode : filterButtons[0].mode);
 }
 
-function renderStation(station) {
+function renderStation(station, initialTab = 'info') {
   const stationTitle = station.name.endsWith('站') ? station.name : `${station.name}站`;
   const shareKey = station.hasTimetable ? station.name : (station.kid || station.id);
   syncShareState({station: shareKey}, `${stationTitle}${pageBrandSuffix}`);
@@ -158,33 +195,8 @@ function renderStation(station) {
     label: station.name,
     sub: station.location || station.teleCode || ''
   });
-  openStationBoard(station);
   if (station.sourceStale) el('p', '原站刷新失败，当前展示上一次成功取得的站卡。', panel, 'meta');
   if (station.pinyin) el('p', station.pinyin, panel, 'station-pinyin');
-  if (station.hasTimetable && station.trains?.length && (typeof stationIsochrone !== 'undefined' || typeof stationPair !== 'undefined')) {
-    const isoWrap = el('div', null, panel, 'station-iso-entry');
-    const btnRow = el('div', null, isoWrap, 'station-action-row');
-    if (typeof stationIsochrone !== 'undefined') {
-      const isoBtn = action(btnRow, '直达可达圈', () => {
-        void stationIsochrone.open(station);
-      }, 'line-diagram-open-btn station-iso-btn');
-      isoBtn.id = 'open-station-isochrone';
-      isoBtn.title = '按真实时刻表在地图上点亮从本站出发可直达的全国车站（1h ~ 12h 时长波纹）';
-    }
-    if (typeof stationPair !== 'undefined') {
-      const picker = stationPair.createInlinePicker(station);
-      const pairBtn = action(btnRow, '站到站查询', () => {
-        const opening = picker.wrap.hidden;
-        picker.wrap.hidden = !opening;
-        pairBtn.setAttribute('aria-expanded', String(opening));
-        if (opening) picker.input.focus();
-      }, 'line-diagram-open-btn station-pair-btn');
-      pairBtn.id = 'open-station-pair';
-      pairBtn.setAttribute('aria-expanded', 'false');
-      pairBtn.title = `查询从${station.name}出发的直达列车并同屏对比多条运行径路`;
-      isoWrap.append(picker.wrap);
-    }
-  }
   if (!station.hasTimetable) {
     el('p', '本站尚未关联本地时刻表。', panel, 'meta');
     if (station.boardCandidate) {
@@ -195,65 +207,80 @@ function renderStation(station) {
     stationOverview(station, panel);
     return;
   }
+
   const tabs = el('div', null, panel, 'station-tabs');
   tabs.setAttribute('role', 'group');
-  tabs.setAttribute('aria-label', '车站详情');
+  tabs.setAttribute('aria-label', '车站信息');
   const body = el('div', null, panel, 'station-tab-content');
   const statsState = {line: '', side: 'either'};
-  function selectTab(index, kind, drill) {
-    for (const [i, tab] of Array.from(tabs.children).entries()) {
-      tab.setAttribute('aria-pressed', String(i === index));
+  const tabDefs = [
+    ['info', '车站信息'],
+    ['reach', '通达范围'],
+    ['timetable', '时刻表'],
+    ['stats', '统计']
+  ];
+
+  function selectTab(tabId, mode = 'live', drill = null) {
+    if (tabId !== 'reach' && typeof stationIsochrone !== 'undefined' && stationIsochrone.active) {
+      stationIsochrone.close();
+    }
+    for (const btn of tabs.children) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.stationTab === tabId));
     }
     body.replaceChildren();
-    if (index === 2) {
+    if (tabId === 'reach') {
+      if (typeof stationIsochrone !== 'undefined' && station.trains?.length) {
+        void stationIsochrone.open(station, body);
+      } else {
+        el('p', '本站暂无可用的直达通达数据。', body, 'meta');
+      }
+      return;
+    }
+    if (tabId === 'timetable') {
+      stationTimetableTab(
+        station,
+        body,
+        mode,
+        drill,
+        statsState,
+        () => {
+          selectTab('stats');
+          statsState.request?.then(() => {
+            if (body.querySelector('.stats-charts')) panel.scrollTop = drill.position;
+          }).catch(() => {});
+        },
+        () => selectTab('timetable', 'all')
+      );
+      return;
+    }
+    if (tabId === 'stats') {
       renderStationStats(station, body, statsState, (label, rows) => {
         const position = panel.scrollTop;
-        selectTab(1, 'all', {label, rows, position});
+        selectTab('timetable', 'all', {label, rows, position});
         panel.scrollTop = 0;
       });
       return;
     }
-    if (index === 1) {
-      if (drill) {
-        const context = el('div', null, body, 'stats-drilldown');
-        el('strong', drill.label, context);
-        if (statsState.line) {
-          el('span', `${statsState.lineName} · ${stationLineSides[statsState.side]}`, context);
-        }
-        action(context, '返回统计', () => {
-          selectTab(2);
-          statsState.request?.then(() => {
-            if (body.querySelector('.stats-charts')) panel.scrollTop = drill.position;
-          }).catch(() => {});
-        });
-        action(context, '查看本站全部列车', () => selectTab(1));
-      }
-      stationTrainList(drill?.rows ?? station.trains, body, kind);
-      return;
-    }
-    const shortcuts = el('div', null, body, 'station-filters');
-    for (const [call, label] of Object.entries(stationCallLabels)) {
-      const count = station.trains.filter(train => train.kind === call).length;
-      action(shortcuts, `${label} ${count}`, () => selectTab(1, call));
-    }
-    stationOverview(station, body);
+    stationOverview(station, body, call => selectTab('timetable', call));
   }
-  for (const [index,label] of ['概览','列车','统计'].entries()) {
-    action(tabs, label, () => selectTab(index));
+
+  for (const [id, label] of tabDefs) {
+    const btn = action(tabs, label, () => selectTab(id));
+    btn.dataset.stationTab = id;
   }
-  selectTab(0);
+  selectTab(tabDefs.some(([id]) => id === initialTab) ? initialTab : 'info');
 }
 
-function showStation(id, focusView = followView.station) {
+function showStation(id, focusView = followView.station, initialTab = 'info') {
   if (typeof theaterMode !== 'undefined' && theaterMode.active) theaterMode.setActive(false);
   clearMapSelection(false);
   return updatePanel(() => get('/api/station/' + encodeURIComponent(id)), station => {
-    renderStation(station);
+    renderStation(station, initialTab);
     const center=station.mapPosition || (hasPosition(station) && toMapCoordinates([station.lon, station.lat]));
     if (!center) return;
     selectedStation={type:'Feature',properties:{name:station.name,kid:station.kid || station.id},geometry:{type:'Point',coordinates:center}};
     stationSymbols.select();
-    if (map && focusView) {
+    if (map && focusView && initialTab !== 'reach') {
       map.easeTo({center, zoom: Math.max(map.getZoom(), 11.5),
         offset:[0,-mobileFocusShift()]});
     }
