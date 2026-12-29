@@ -203,7 +203,7 @@ const shortAt381 = shortHsr.sample(381);
 assert.ok(shortAt381.at >= 21000 && shortAt381.at <= 24500, `expected 21-24.5km at 381s, got ${shortAt381.at}`);
 
 // Conventional loco-hauled leg (83.6 km 67 min): smooth realistic ~80 km/h cruise.
-const convLeg = ctx.motionLeg(0, 83600, 67 * 60, [{start: 0, end: 83600, ratio: 1, line: {name: '京沪线', speed: 160}}], false, ctx.approachProfile('K1505', 0.85, true));
+const convLeg = ctx.motionLeg(0, 83600, 67 * 60, [{start: 0, end: 83600, ratio: 1, line: {name: '京沪线', speed: 160}}], false, ctx.approachProfile('V1505', 0.85, true));
 assert.ok(convLeg, 'Conventional leg must solve');
 assert.ok(convLeg.peakKmh >= 75 && convLeg.peakKmh <= 85, `expected ~79km/h, got ${convLeg.peakKmh}`);
 console.log(JSON.stringify({

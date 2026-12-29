@@ -26,7 +26,7 @@ EARTH_M = math.pi * 6371008.8 / 180.0
 
 FLAG_DIRECTED = 1
 FLAG_OSM_ROUTED = 2
-ALGO_VERSION = 'v2.8-diagram-line-attribution'
+ALGO_VERSION = 'v2.9-dec28-clean-and-spiral-guard'
 
 # Known corridors where conventional Z/N/V passenger trains genuinely share
 # HSR-tagged passenger infrastructure (e.g., Qinshen passenger line, Hainan Ring).

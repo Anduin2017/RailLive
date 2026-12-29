@@ -9,7 +9,7 @@ import sqlite3
 
 from cnrail_common import CACHE, ID, references, tile_ids
 from gtfs_coordinates import classify
-from import_gtfs import insert, repair_overnight_arrivals, rows as gtfs_rows
+from import_gtfs import insert, normalize_terminal_departures, repair_overnight_arrivals, rows as gtfs_rows
 from railway_graph import ROOT, SNAPSHOT, snapshot_hash, audited_files
 from server import GRAPH, DB, station_details, line_details, Handler, RAIL_SELECTION, query_catalog
 
@@ -134,9 +134,13 @@ def main():
             expected.execute(schema)
             insert(expected, archive, 'stop_times', ['trip_id', 'stop_id', 'stop_sequence',
                                                      'arrival_time', 'departure_time'], 'times')
-            repairs = json.loads(db.execute('SELECT json FROM metadata').fetchone()[0]).get('overnightArrivalsCorrected')
+            meta_json = json.loads(db.execute('SELECT json FROM metadata').fetchone()[0])
+            repairs = meta_json.get('overnightArrivalsCorrected')
             if repairs is not None:
                 assert repair_overnight_arrivals(expected) == repairs
+            term_fixes = meta_json.get('terminalDeparturesNormalized')
+            if term_fixes is not None:
+                assert normalize_terminal_departures(expected) == term_fixes
             for trip, stop, seq, arrival, departure in expected.execute('SELECT * FROM times'):
                 key = trip, seq
                 if stop in aliases:

@@ -391,6 +391,39 @@ class OsmRoutingModularUnitTest(unittest.TestCase):
             self.assertLess(geometry.dist_m(new_d_end[0], new_d_end[1], new_s_start[0], new_s_start[1]), 0.5)
             self.assertAlmostEqual(trip_ov['trip:G950T'][0][0], 10000.0, delta=0.05)
 
+    def test_mountain_spiral_is_not_over_pruned_and_length_compression_is_guarded(self):
+        # Synthetic Chengkun-like 7.6 km mountain spiral between two stations 2.0 km apart:
+        # _clean_reference_corridor must NOT prune >28% of the chunk, and match_corridor must
+        # never emit an OSM shortcut whose matchedLen / orig_len drops below 0.60.
+        lat = 28.75
+        m_lon = 111320.0 * math.cos(math.radians(lat))
+        m_lat = 111320.0
+
+        def p(xm, ym):
+            return (102.60 + xm / m_lon, lat + ym / m_lat)
+
+        spiral_ref = (
+            [p(0, i * 200) for i in range(6)]                 # 1.0 km north
+            + [p(i * 250, 1000) for i in range(1, 11)]        # 2.5 km east
+            + [p(2500, 1000 + i * 250) for i in range(1, 3)]  # 0.5 km north
+            + [p(2500 - i * 250, 1500) for i in range(1, 11)] # 2.5 km west (500 m north of lower arm)
+            + [p(0, 1500 + i * 200) for i in range(1, 6)]     # 1.0 km north
+        )
+        _, _, _, _, clean_ref, gtfs_len, orig_len, hairpin_pruned = matcher._clean_reference_corridor(spiral_ref)
+        self.assertFalse(hairpin_pruned)
+        self.assertGreaterEqual(gtfs_len, 0.95 * orig_len)
+        self.assertGreaterEqual(len(clean_ref), len(spiral_ref) - 2)
+
+        with TemporaryDirectory() as tmp:
+            arc = Path(tmp) / 'spiral.ndjson.xz'
+            # Only provide a 2.5 km direct shortcut rail (no 7.5 km spiral in OSM):
+            # orig_len_ratio_guard must reject the shortcut rather than squishing carriage spacing to 0.33x.
+            shortcut = [p(0, i * 250) for i in range(11)]
+            _write_archive(arc, [('rail', {'type': 'R', 'service': 'main', 'speed': 80}, shortcut)])
+            g = graph.OsmRailGraph(arc)
+            res = g.match_corridor(spiral_ref, train_class='conv')
+            self.assertFalse(res['ok'], res)
+
 
 if __name__ == '__main__':
     unittest.main()

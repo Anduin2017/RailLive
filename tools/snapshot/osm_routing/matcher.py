@@ -136,7 +136,7 @@ def _pass1_class_weight(tier: str, edge: DirEdge, at_stop: bool) -> float:
     return 5.5
 
 
-def _clean_reference_corridor(gtfs_coords: Sequence[Tuple[float, float]]):
+def _clean_reference_corridor(gtfs_coords: Sequence[Tuple[float, float]], source_kind: str = 'gtfs'):
     orig_start = (float(gtfs_coords[0][0]), float(gtfs_coords[0][1]))
     orig_end = (float(gtfs_coords[-1][0]), float(gtfs_coords[-1][1]))
     hook_free, head_stripped, tail_stripped = strip_endpoint_hooks(gtfs_coords)
@@ -159,16 +159,23 @@ def _clean_reference_corridor(gtfs_coords: Sequence[Tuple[float, float]]):
 
     prune_hairpins = _load_prune_hairpins()
     hairpin_pruned = False
-    gtfs_len = polyline_length_m(gtfs_coords)
+    orig_len = polyline_length_m(gtfs_coords)
+    gtfs_len = orig_len
     if prune_hairpins is not None and len(clean_ref) >= 4:
         pruned_ref, removed_macro = prune_hairpins(clean_ref, min_arm_m=1000.0, max_sep_m=650.0)
         pruned_ref, removed_micro = prune_hairpins(pruned_ref, min_arm_m=250.0, max_sep_m=450.0)
-        if (removed_macro + removed_micro) >= 400.0 and len(pruned_ref) >= 2:
+        pruned_len = polyline_length_m(pruned_ref) if len(pruned_ref) >= 2 else 0.0
+        # For GTFS/inferred chunks whose arc-length axis is locked to build_relations profiles,
+        # never prune away >28% of a chunk: genuine mountain spirals (e.g. Chengkun Naituo
+        # spiral 7.6 km -> 2.0 km) otherwise bypass OSM's real spiral and compress carriage
+        # spacing below 0.5x during reparameterization onto orig_ds.
+        allow_prune = source_kind == 'display' or pruned_len >= 0.72 * orig_len
+        if (removed_macro + removed_micro) >= 400.0 and len(pruned_ref) >= 2 and allow_prune:
             clean_ref = pruned_ref
-            gtfs_len = polyline_length_m(clean_ref)
+            gtfs_len = pruned_len
             hairpin_pruned = True
 
-    return orig_start, orig_end, head_stripped, tail_stripped, clean_ref, gtfs_len, hairpin_pruned
+    return orig_start, orig_end, head_stripped, tail_stripped, clean_ref, gtfs_len, orig_len, hairpin_pruned
 
 
 def _sample_corridor(clean_ref: Sequence[Tuple[float, float]], clean_len: float, start_brg: float, end_brg: float):
@@ -204,6 +211,7 @@ class _CorridorContext:
     duration_s: float
     corridor_radius_m: float
     gtfs_len: float
+    orig_gtfs_len: float
     clean_ref: List[Tuple[float, float]]
     hairpin_pruned: bool
     start_pt: Tuple[float, float]
@@ -330,8 +338,10 @@ class _CorridorContext:
             elif self.gtfs_len >= 1000.0:
                 if len_diff > 500.0 or not (0.85 <= len_ratio <= 1.15):
                     return {'ok': False, 'reason': 'len_circuit_breaker'}
-            elif len_diff > 250.0:
+            elif len_diff > 250.0 or (self.gtfs_len >= 300.0 and not (0.62 <= len_ratio <= 1.38)):
                 return {'ok': False, 'reason': 'len_circuit_breaker'}
+        if self.source_kind != 'display' and self.orig_gtfs_len >= 300.0 and not (0.60 <= (matched_len / self.orig_gtfs_len) <= 1.40):
+            return {'ok': False, 'reason': 'orig_len_ratio_guard'}
 
         devs = sorted(
             self.corridor_info(x, y)[0] if check_corridor else self.exact_corridor_dist(x, y)
@@ -841,7 +851,9 @@ def match_corridor(
     if polyline_length_m(gtfs_coords) < 50.0:
         return {'ok': False, 'reason': 'tiny_leg'}
 
-    orig_start, orig_end, head_stripped, tail_stripped, clean_ref, gtfs_len, hairpin_pruned = _clean_reference_corridor(gtfs_coords)
+    orig_start, orig_end, head_stripped, tail_stripped, clean_ref, gtfs_len, orig_len, hairpin_pruned = _clean_reference_corridor(
+        gtfs_coords, source_kind=source_kind,
+    )
     clean_len = polyline_length_m(clean_ref)
     if clean_len < 30.0:
         return {'ok': False, 'reason': 'tiny_leg'}
@@ -859,6 +871,7 @@ def match_corridor(
         duration_s=duration_s,
         corridor_radius_m=corridor_radius_m,
         gtfs_len=gtfs_len,
+        orig_gtfs_len=orig_len,
         clean_ref=clean_ref,
         hairpin_pruned=hairpin_pruned,
         start_pt=orig_start if head_stripped else clean_ref[0],

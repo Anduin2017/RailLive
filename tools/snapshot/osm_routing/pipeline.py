@@ -89,22 +89,29 @@ def resolve_osm_archive(manifest_path: Path, cache_dir: Path, data_dir: Path) ->
                 if actual != expected_sha:
                     raise ValueError(f'{candidate} SHA-256 mismatch: expected {expected_sha}, got {actual}')
             return candidate
-    url = manifest.get('url', '')
-    if not url:
+    urls = [u for u in (manifest.get('url', ''), manifest.get('mirrorUrl', '')) if u]
+    if not urls:
         raise FileNotFoundError(f'Missing OSM rail archive {filename} in {cache_dir}')
     cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / filename
     tmp = cache_dir / (filename + '.tmp')
-    req = urllib.request.Request(url, headers={'User-Agent': 'RailLive-Builder/1.0'})
-    with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=180) as resp, tmp.open('wb') as out:
-        shutil.copyfileobj(resp, out)
-    with tmp.open('rb') as f:
-        actual = hashlib.file_digest(f, 'sha256').hexdigest()
-    if expected_sha and actual != expected_sha:
-        tmp.unlink(missing_ok=True)
-        raise ValueError(f'Downloaded {url} failed SHA-256 check')
-    tmp.replace(target)
-    return target
+    last_err = None
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'RailLive-Builder/1.0'})
+            with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=180) as resp, tmp.open('wb') as out:
+                shutil.copyfileobj(resp, out)
+            with tmp.open('rb') as f:
+                actual = hashlib.file_digest(f, 'sha256').hexdigest()
+            if expected_sha and actual != expected_sha:
+                tmp.unlink(missing_ok=True)
+                raise ValueError(f'Downloaded {url} failed SHA-256 check')
+            tmp.replace(target)
+            return target
+        except Exception as err:
+            tmp.unlink(missing_ok=True)
+            last_err = err
+    raise last_err
 
 
 def _match_chunk_worker(task):
@@ -208,7 +215,7 @@ def _try_restore_cache(
 
 
 def _load_build_inputs(trains_db: Path, relations_db: Path, region_db: Path):
-    from departure_paths import conventional_trips, high_speed_trips, trip_first_days
+    from departure_paths import conventional_trips, high_speed_trips
     from train_relations import seconds as timetable_seconds
 
     shape_stop_set: Dict[str, Dict[Tuple[int, int], Tuple[float, float]]] = collections.defaultdict(dict)
@@ -219,7 +226,6 @@ def _load_build_inputs(trains_db: Path, relations_db: Path, region_db: Path):
     tier_trip_counts: collections.Counter = collections.Counter()
 
     with closing(sqlite3.connect(trains_db)) as tdb:
-        first_days = trip_first_days(tdb)
         high_speed_set = high_speed_trips(tdb)
         ordinary_set = conventional_trips(tdb)
         stops_pos = {
@@ -244,7 +250,7 @@ def _load_build_inputs(trains_db: Path, relations_db: Path, region_db: Path):
             if len(pts) >= 2:
                 gtfs_shapes[sid] = pts
         for trip, num, shape in tdb.execute('SELECT id, number, shape FROM trips'):
-            tier = classify_train_tier(trip, num, high_speed_set, ordinary_set, first_days.get(trip, ''))
+            tier = classify_train_tier(trip, num, high_speed_set, ordinary_set)
             trip_class_map[trip] = tier
             tier_trip_counts[tier] += 1
             sc = trip_stops_raw.get(trip, [])

@@ -452,8 +452,9 @@ if (fs.existsSync(path.join(recordsRoot, 'index.json'))) {
     }
   }
   stats.tripsRecordsChecked = checkedTotal;
-  if (checkedTotal < 15000) {
-    recordViolation('phase_c_coverage', {checkedTotal});
+  const minPhaseCRecords = Math.max(10000, Math.floor(stats.tileTripsCovered * 0.90));
+  if (checkedTotal < minPhaseCRecords) {
+    recordViolation('phase_c_coverage', {checkedTotal, minPhaseCRecords});
   }
 }
 

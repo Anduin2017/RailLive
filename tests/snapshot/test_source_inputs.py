@@ -12,7 +12,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from build_from_source import apply_stop_time_corrections, apply_timetable_update
 from extract_osm_rail import canonicalize_name, clean_line_name, pick_primary_name
-from snapshot.import_gtfs import import_trip_numbers, repair_overnight_arrivals
+from snapshot.import_gtfs import import_trip_numbers, normalize_terminal_departures, repair_overnight_arrivals
 
 
 class SourceInputsTest(unittest.TestCase):
@@ -148,6 +148,29 @@ class SourceInputsTest(unittest.TestCase):
             self.assertEqual(repair_overnight_arrivals(db), 0)
             self.assertEqual(db.execute('SELECT arrival FROM times WHERE seq=2 ORDER BY trip').fetchall(),
                              [('71:59:00',), ('24:14:00',), ('23:59:00',)])
+
+    def test_normalize_terminal_departures_clamps_only_final_stop(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.execute('CREATE TABLE times(trip, seq, arrival, departure)')
+            db.executemany('INSERT INTO times VALUES (?, ?, ?, ?)', [
+                ('term_bug', 1, '10:00:00', '10:00:00'),
+                ('term_bug', 2, '22:53:00', '17:05:00'),
+                ('mid_bug', 1, '10:00:00', '10:00:00'),
+                ('mid_bug', 2, '12:10:00', '12:05:00'),
+                ('mid_bug', 3, '14:00:00', '14:00:00'),
+                ('ok_trip', 1, '08:00:00', '08:00:00'),
+                ('ok_trip', 2, '09:30:00', '09:30:00'),
+            ])
+            self.assertEqual(normalize_terminal_departures(db), 1)
+            self.assertEqual(normalize_terminal_departures(db), 0)
+            self.assertEqual(
+                db.execute("SELECT seq, arrival, departure FROM times WHERE trip='term_bug' ORDER BY seq").fetchall(),
+                [(1, '10:00:00', '10:00:00'), (2, '22:53:00', '22:53:00')],
+            )
+            self.assertEqual(
+                db.execute("SELECT arrival, departure FROM times WHERE trip='mid_bug' AND seq=2").fetchone(),
+                ('12:10:00', '12:05:00'),
+            )
 
     def test_osm_line_name_cleaning_and_canonical_matching(self):
         self.assertEqual(clean_line_name('京沪高速线（上行）'), '京沪高速线')

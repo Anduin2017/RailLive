@@ -55,21 +55,15 @@ def matches_tile_line(tile_name, gtfs_line):
 
 
 from train_classes import (
-    DEC28_TRANSITION,
     conventional_prefixes,
     emu_prefixes,
     fast_prefixes,
-    trip_first_days,
 )
 
 
 def conventional_trips(db):
-    rows = db.execute("""
-        SELECT trips.id, trips.number, first_day FROM trips JOIN (
-            SELECT service, min(date) AS first_day FROM dates WHERE kind=1 GROUP BY service
-        ) AS calendars ON trips.service=calendars.service
-    """)
-    return {trip for trip, number, first_day in rows if number[:1] in conventional_prefixes(first_day)}
+    allowed = conventional_prefixes()
+    return {trip for trip, number in db.execute('SELECT id, number FROM trips') if number[:1] in allowed}
 
 
 def high_speed_trips(db):
@@ -80,7 +74,6 @@ def high_speed_trips(db):
             'SELECT id, lon, lat FROM stops WHERE lon IS NOT NULL AND lat IS NOT NULL'
         )
     }
-    first_days = trip_first_days(db)
     calls = defaultdict(list)
     for trip, station, arrival, departure in db.execute(
         'SELECT trip, station, arrival, departure FROM times ORDER BY trip, seq'
@@ -89,13 +82,13 @@ def high_speed_trips(db):
     result = set()
     for trip, number in db.execute('SELECT id, number FROM trips'):
         prefix = number[:1]
-        if prefix == 'G' or (first_days.get(trip, '') >= DEC28_TRANSITION and prefix in ('T', 'K')):
+        if prefix in ('G', 'T', 'K'):
             result.add(trip)
             continue
         if prefix not in ('D', 'C'):
             continue
-        # D1-D299 and 160 km/h CR200J C-series stay below ~140 km/h straight-line
-        # across every scheduled leg; 200+ km/h D300+ and HSR C-series exceed it.
+        # 160 km/h CR200J D/C services stay below ~140 km/h straight-line across
+        # every scheduled leg; 200+ km/h HSR C/D services exceed 145 km/h.
         max_straight = 0.0
         trip_calls = calls[trip]
         for (a, _, dep), (b, arr, _) in zip(trip_calls, trip_calls[1:]):
@@ -105,10 +98,6 @@ def high_speed_trips(db):
                     max_straight = speed
         if max_straight >= 145:
             result.add(trip)
-        elif prefix == 'D':
-            match = re.fullmatch(r'D(\d+)', number)
-            if match and int(match.group(1)) >= 300:
-                result.add(trip)
     return result
 
 
@@ -476,17 +465,17 @@ class TileRoutes:
             return '径路不确定',path
         return source,candidate
 
-    def compare_fallback(self,corridors,donors,s,n,start,end,path,duration,group,*,prefer_hsr=False,first_day=''):
+    def compare_fallback(self,corridors,donors,s,n,start,end,path,duration,group,*,prefer_hsr=False):
         # The shape graph can miss a direct connection even when its detour
         # fits the timetable. Compare that case with the independent track map.
         cruise_seconds=duration-min(60,duration/4)
         length=cumulative(path)[-1]
-        ceiling=350 if group in emu_prefixes(first_day) else 200
+        ceiling=350 if group in emu_prefixes() else 200
         too_fast=length*3.6>ceiling*cruise_seconds
         origin_lines=self.visits[s].keys()
         destination_lines=self.visits[n].keys()
         common=tuple(sorted(origin_lines & destination_lines))
-        fast=group in fast_prefixes(first_day)
+        fast=group in fast_prefixes()
         saving=max(3000,.12*length) if too_fast else max(8000,.25*length)
         reference=None
         if not too_fast:

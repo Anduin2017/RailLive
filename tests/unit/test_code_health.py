@@ -12,10 +12,7 @@ MAX_PY_FUNC_LINES = 310
 MAX_OSM_ROUTING_FUNC_LINES = 180
 
 TRANSITION_DATE_RE = re.compile(r'2026(?:1125|1228)')
-ALLOWED_TRANSITION_FILES = {
-    'backend/train_classes.py',
-    'web/train-motion.js',
-}
+ALLOWED_TRANSITION_FILES: set[str] = set()
 LOCAL_HTML_ASSET_RE = re.compile(r'(?:src|href)=["\'](\./[^"\']+\.(?:js|css)(?:\?[^"\']*)?)["\']')
 
 
@@ -76,8 +73,8 @@ class CodeHealthGuardrailsTest(unittest.TestCase):
         self.assertEqual(
             stray,
             [],
-            'Transition date literals (20261125/20261228) must live only in '
-            f'{sorted(ALLOWED_TRANSITION_FILES)}, found in: {stray}',
+            'Legacy transition date literals (20261125/20261228) must not remain in '
+            f'production code, found in: {stray}',
         )
 
     def test_index_html_assets_exist_and_avoid_manual_cache_busters(self):

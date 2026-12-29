@@ -1,7 +1,11 @@
 """Offline fallback leg routing, corridor refinement, and hairpin scrubbing."""
 from bisect import bisect_left, bisect_right
 from contextlib import closing
+import heapq
 import json
+import math
+import os
+from pathlib import Path
 import sqlite3
 import zlib
 
@@ -16,7 +20,6 @@ from train_classes import (
     emu_prefixes,
     fast_prefixes,
     plausible_leg_average_kmh,
-    trip_first_days,
 )
 from train_relations import TIMETABLE, metres, point
 
@@ -154,6 +157,10 @@ def _resolve_initial_leg(ctx, meta, s, n, start, end, dep, arr, seq, legs, ancho
         lines = tuple(sorted(tiles.visits[s].keys() & tiles.visits[n].keys()))
         kind, path = corridors.station_route(s, n, start, end, fast, lines)
         if not path:
+            osm_path = _osm_corridor_fallback(s, n, start, end, is_hsr, is_ordinary)
+            if osm_path:
+                kind, path = '底图推测', osm_path
+        if not path:
             raise ValueError(f"{meta['trip']} {s} → {n}: unresolved railway corridor")
         cur_len = sum(metres(a, b) for a, b in zip(path, path[1:]))
         speed = cur_len * 3.6 / dur
@@ -174,7 +181,7 @@ def _refine_leg_corridor(ctx, meta, s, n, start, end, dep, arr, kind, path, conv
     """Apply parallel-corridor overrides, loop simplification, and timetable-witness review."""
     corridors, tiles, donors, witnesses = ctx['corridors'], ctx['tiles'], ctx['donors'], ctx['witnesses']
     number, service, is_hsr, is_ordinary = meta['number'], meta['service'], meta['is_hsr'], meta['is_ordinary']
-    emu, first_day, plausible_cap = meta['emu'], meta['first_day'], meta['plausible_cap']
+    emu, plausible_cap = meta['emu'], meta['plausible_cap']
     dur = arr - dep
     group = number[:1]
     line = conv_lines.get(frozenset((s, n))) if is_ordinary else None
@@ -199,7 +206,7 @@ def _refine_leg_corridor(ctx, meta, s, n, start, end, dep, arr, kind, path, conv
         if not candidate:
             candidate = tiles.compare_fallback(
                 corridors, donors, s, n, start, end, path, dur, group,
-                prefer_hsr=is_hsr, first_day=first_day,
+                prefer_hsr=is_hsr,
             )
         if candidate:
             kind, path = candidate
@@ -373,7 +380,6 @@ def save_fallbacks(out, runs, locations, calendar):
     with closing(sqlite3.connect(TIMETABLE)) as db:
         ordinary = conventional_trips(db)
         high_speed = high_speed_trips(db)
-        first_days = trip_first_days(db)
         donors = DonorRoutes(runs, inherited_shapes(db))
     ctx = {
         'corridors': corridors,
@@ -396,17 +402,15 @@ def save_fallbacks(out, runs, locations, calendar):
         legs = inferred_route(trip)[1] if shape.startswith('inferred:') else None
         is_hsr = trip in high_speed
         is_ordinary = trip in ordinary
-        first_day = first_days.get(trip, '')
         meta = {
             'trip': trip,
             'number': number,
             'service': service,
             'is_hsr': is_hsr,
             'is_ordinary': is_ordinary,
-            'first_day': first_day,
-            'emu': emu_prefixes(first_day),
-            'fast_set': fast_prefixes(first_day),
-            'plausible_cap': plausible_leg_average_kmh(number, first_day, is_ordinary=is_ordinary),
+            'emu': emu_prefixes(),
+            'fast_set': fast_prefixes(),
+            'plausible_cap': plausible_leg_average_kmh(number, is_ordinary=is_ordinary),
         }
         for seq, ((s, _, dep), (n, arr, next_dep)) in enumerate(zip(calls, calls[1:])):
             if seq + 2 < len(calls):
@@ -423,3 +427,130 @@ def save_fallbacks(out, runs, locations, calendar):
             kind, path = _scrub_leg_hairpins(ctx, meta, s, n, start, end, dep, arr, kind, path, line)
             _write_display_leg(out, trip, seq, dep, arr, s, n, kind, path, WINDOW, DAY)
     out.execute('CREATE INDEX display_bucket ON display_windows(bucket,west)')
+
+
+_OSM_FALLBACK_GRAPH = None
+_OSM_FALLBACK_CACHE = {}
+
+
+def _osm_trim_edge(coords, pt, keep_tail):
+    from osm_routing.geometry import point_seg_dist_m
+    best_i, best_d, best_proj = 0, 1e18, coords[0]
+    for i, (a, b) in enumerate(zip(coords, coords[1:])):
+        d, t = point_seg_dist_m(pt[0], pt[1], a[0], a[1], b[0], b[1])
+        if d < best_d:
+            best_d, best_i, best_proj = d, i, (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+    out = ([best_proj] + list(coords[best_i + 1:])) if keep_tail else (list(coords[:best_i + 1]) + [best_proj])
+    return out if len(out) >= 2 else list(coords)
+
+
+def _osm_nearest_edges(graph, lon, lat, radius_m=2500.0):
+    from osm_routing.geometry import point_seg_dist_m
+    cells = max(1, int(math.ceil(radius_m / (graph.GRID_DEG * 111000.0))))
+    gx, gy = math.floor(lon / graph.GRID_DEG), math.floor(lat / graph.GRID_DEG)
+    seen, cands = set(), []
+    for dx in range(-cells, cells + 1):
+        for dy in range(-cells, cells + 1):
+            for eid in graph.grid.get((gx + dx, gy + dy), ()):
+                if eid in seen:
+                    continue
+                seen.add(eid)
+                edge = graph.edges[eid]
+                if edge.rail_type == 'YARD':
+                    continue
+                best_d = min(point_seg_dist_m(lon, lat, a[0], a[1], b[0], b[1])[0]
+                             for a, b in zip(edge.coords, edge.coords[1:]))
+                if best_d <= radius_m:
+                    cands.append((best_d, eid))
+    cands.sort()
+    return cands[:40]
+
+
+def _osm_edge_weight(rail_type, is_hsr, is_ordinary):
+    if is_hsr:
+        return 1.0 if rail_type in ('HSR', 'RR', 'R2') else (2.5 if rail_type == 'R' else 4.0)
+    if is_ordinary:
+        return 1.0 if rail_type in ('R', 'R2', 'RR') else (2.5 if rail_type == 'HSR' else 4.0)
+    return 1.0 if rail_type in ('HSR', 'RR', 'R2', 'R') else 3.0
+
+
+def _osm_corridor_fallback(s, n, start, end, is_hsr, is_ordinary):
+    """Route newly opened railways absent from frozen CNRail tiles over the latest OSM rail graph."""
+    global _OSM_FALLBACK_GRAPH
+    key = (s, n, bool(is_hsr), bool(is_ordinary))
+    if key in _OSM_FALLBACK_CACHE:
+        return _OSM_FALLBACK_CACHE[key]
+    from osm_routing.geometry import dist_m
+    from osm_routing.graph import OsmRailGraph
+    from osm_routing.pipeline import resolve_osm_archive
+
+    if _OSM_FALLBACK_GRAPH is None:
+        data_dir = TIMETABLE.parent
+        manifest = data_dir / 'osm-rail.json'
+        if not manifest.is_file():
+            _OSM_FALLBACK_CACHE[key] = None
+            return None
+        cache_dir = Path(os.environ.get('RAILLIVE_OSM_CACHE_DIR', str(data_dir)))
+        archive = resolve_osm_archive(manifest, cache_dir, data_dir)
+        _OSM_FALLBACK_GRAPH = OsmRailGraph(archive)
+
+    g = _OSM_FALLBACK_GRAPH
+    s_cands = _osm_nearest_edges(g, start[0], start[1])
+    e_cands = {eid: d for d, eid in _osm_nearest_edges(g, end[0], end[1])}
+    if not s_cands or not e_cands:
+        _OSM_FALLBACK_CACHE[key] = None
+        return None
+    straight = dist_m(start[0], start[1], end[0], end[1])
+    max_cost = max(straight * 2.6 + 35000.0, 45000.0)
+    pq, best, prev = [], {}, {}
+    for d0, eid in s_cands:
+        edge = g.edges[eid]
+        gc = d0 * 2.0 + edge.length_m
+        best[eid] = gc
+        heapq.heappush(pq, (gc + dist_m(edge.coords[-1][0], edge.coords[-1][1], end[0], end[1]), gc, eid))
+
+    goal_eid = None
+    expansions = 0
+    while pq and expansions < 150000:
+        f, gc, eid = heapq.heappop(pq)
+        if gc > best.get(eid, 1e18) + 1e-6:
+            continue
+        if eid in e_cands:
+            goal_eid = eid
+            break
+        if f > max_cost:
+            break
+        expansions += 1
+        for nxt, tpen in g.turn_adj[eid]:
+            ne = g.edges[nxt]
+            ng = gc + ne.length_m * _osm_edge_weight(ne.rail_type, is_hsr, is_ordinary) + tpen * 10.0
+            if ng < best.get(nxt, 1e18):
+                best[nxt] = ng
+                prev[nxt] = eid
+                h = dist_m(ne.coords[-1][0], ne.coords[-1][1], end[0], end[1])
+                heapq.heappush(pq, (ng + h, ng, nxt))
+
+    if goal_eid is None:
+        _OSM_FALLBACK_CACHE[key] = None
+        return None
+    chain = []
+    cur = goal_eid
+    while cur is not None:
+        chain.append(cur)
+        cur = prev.get(cur)
+    chain.reverse()
+    coords = []
+    for idx, eid in enumerate(chain):
+        seg = list(g.edges[eid].coords)
+        if idx == 0:
+            seg = _osm_trim_edge(seg, start, keep_tail=True)
+        if idx == len(chain) - 1:
+            seg = _osm_trim_edge(seg, end, keep_tail=False)
+        coords.extend(seg if not coords else seg[1:])
+    if dist_m(start[0], start[1], coords[0][0], coords[0][1]) > 5.0:
+        coords.insert(0, start)
+    if dist_m(end[0], end[1], coords[-1][0], coords[-1][1]) > 5.0:
+        coords.append(end)
+    res = [tuple(p) for p in coords]
+    _OSM_FALLBACK_CACHE[key] = res
+    return res

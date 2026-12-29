@@ -296,8 +296,8 @@ if (typeof document !== 'undefined') {
 
     function isFastHit(hit) {
       return typeof isFastTrainNumber === 'function'
-        ? isFastTrainNumber(hit.number, hit.serviceDate)
-        : /^[GDC]/i.test(hit.number);
+        ? isFastTrainNumber(hit.number)
+        : /^[GTKDC]/i.test(hit.number);
     }
 
     function ensureOverlayLayers() {

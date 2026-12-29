@@ -95,12 +95,11 @@ function compactIsoDate(dateStr) {
   return String(dateStr || '').replace(/-/g, '');
 }
 
-function isPairFastTrain(number, serviceDate = '') {
+function isPairFastTrain(number) {
   if (typeof isFastTrainNumber === 'function') {
-    return isFastTrainNumber(number, serviceDate);
+    return isFastTrainNumber(number);
   }
-  const lead = String(number || '').trim().toUpperCase()[0] || '';
-  return lead === 'G' || lead === 'D' || lead === 'C' || lead === 'S';
+  return /^[GTKDCS]/i.test(String(number || '').trim());
 }
 
 // Evaluate whether a service runs on originServiceDate (YYYY-MM-DD), including

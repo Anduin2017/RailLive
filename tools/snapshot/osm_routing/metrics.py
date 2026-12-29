@@ -81,7 +81,6 @@ def _build_osm_trip_metrics(
     if not motion_js.is_file():
         return []
     geo_js = _resolve_geo_js(motion_js)
-    from departure_paths import trip_first_days
     from line_live import indexed_profile
     from server import load_trip_stops, motion_lines
     from train_relations import timetable
@@ -98,7 +97,6 @@ def _build_osm_trip_metrics(
     payloads: List[str] = []
     with closing(sqlite3.connect(trains_db)) as tdb:
         tdb.row_factory = sqlite3.Row
-        first_days = trip_first_days(tdb)
         for trip, (number, _, shape, _) in runs.items():
             if not shape or shape not in shape_outputs:
                 continue
@@ -110,7 +108,6 @@ def _build_osm_trip_metrics(
             rec = {
                 'id': trip,
                 'number': number,
-                'firstDay': first_days.get(trip, ''),
                 'geometry': coords,
                 'trackSpans': spans,
                 'inferredLegs': legs,

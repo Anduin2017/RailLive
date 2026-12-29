@@ -6,7 +6,7 @@ import json
 import math
 import re
 
-from train_classes import is_emu_train_number, trip_first_days
+from train_classes import is_emu_train_number
 from train_relations import metres, seconds
 
 
@@ -357,7 +357,6 @@ def repair_shapes(db):
     by_shape = defaultdict(list)
     for shape,trip,number in db.execute("SELECT shape,id,number FROM trips WHERE shape<>''"):
         by_shape[shape].append((trip,number))
-    first_days = trip_first_days(db)
     repaired = 0
     for shape,blob in db.execute('SELECT id,path FROM shapes').fetchall():
         path = list(map(tuple,json.loads(gzip.decompress(blob))))
@@ -380,7 +379,7 @@ def repair_shapes(db):
                 dest,_,arr,_ = calls[i+1]
                 km = [abs(axes[code][k]-axes[dest][k]) for k in axes[code].keys() & axes[dest].keys()]
                 leg = [a[3],*path[bisect_right(distances,a[1]):bisect_left(distances,b[1])],b[3]]
-                is_emu = is_emu_train_number(number, first_days.get(trip, ''))
+                is_emu = is_emu_train_number(number)
                 fixed = simplify_leg(leg,arr-dep,380 if is_emu else 220,km)
                 if fixed:
                     pieces.extend(path[cursor:bisect_left(distances,a[1])])

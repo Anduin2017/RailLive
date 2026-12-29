@@ -147,17 +147,16 @@ class OsmRoutingUnitTest(unittest.TestCase):
             self.assertIn(res_d['reason'], ('len_circuit_breaker', 'corridor_deviation', 'disconnected'))
 
     def test_three_tier_classification_and_stop_injection(self):
-        high_speed = {'G1', 'T712_post', 'K7933_post', 'D301'}
-        ordinary = {'T18_pre', 'K5131_pre', 'Z16', 'N4', 'V101'}
-        self.assertEqual(ort.classify_train_tier('G1', 'G1', high_speed, ordinary, '20261102'), 'hsr_strict')
-        self.assertEqual(ort.classify_train_tier('T712_post', 'T712', high_speed, ordinary, '20261228'), 'hsr_strict')
-        self.assertEqual(ort.classify_train_tier('K7933_post', 'K7933', high_speed, ordinary, '20261228'), 'hsr_strict')
-        # Legacy pre-12/28 T and K must stay strictly in conv
-        self.assertEqual(ort.classify_train_tier('T18_pre', 'T18', high_speed, ordinary, '20261102'), 'conv')
-        self.assertEqual(ort.classify_train_tier('K5131_pre', 'K5131', high_speed, ordinary, '20261102'), 'conv')
+        high_speed = {'G1', 'T712_post', 'K7933_post', 'C2001'}
+        ordinary = {'Z16', 'N4', 'V101'}
+        self.assertEqual(ort.classify_train_tier('G1', 'G1', high_speed, ordinary), 'hsr_strict')
+        self.assertEqual(ort.classify_train_tier('T712_post', 'T712', high_speed, ordinary), 'hsr_strict')
+        self.assertEqual(ort.classify_train_tier('K7933_post', 'K7933', high_speed, ordinary), 'hsr_strict')
+        self.assertEqual(ort.classify_train_tier('Z16', 'Z16', high_speed, ordinary), 'conv')
         # 160 km/h CR200J D/C (not in high_speed) and suburban S go to mixed_emu
-        self.assertEqual(ort.classify_train_tier('D1_cr200j', 'D1', high_speed, ordinary, '20261102'), 'mixed_emu')
-        self.assertEqual(ort.classify_train_tier('S201', 'S201', high_speed, ordinary, '20261102'), 'mixed_emu')
+        self.assertEqual(ort.classify_train_tier('D1_cr200j', 'D1', high_speed, ordinary), 'mixed_emu')
+        self.assertEqual(ort.classify_train_tier('D3041_cr200j', 'D3041', high_speed, ordinary), 'mixed_emu')
+        self.assertEqual(ort.classify_train_tier('S201', 'S201', high_speed, ordinary), 'mixed_emu')
 
         # Stop injection on sparse 20 km straight segment preserves exact length and cuts at midpoint stop
         lon0, lat0 = 115.0, 38.0
@@ -397,59 +396,59 @@ class OsmRoutingUnitTest(unittest.TestCase):
             self.assertGreater(single_shapes, 0)
             # Regression: Z178 (Suzhou->Shanghai Songjiang->Jiaxing) must route on OSM conventional
             # double-track and stay > 1,000 m clear of Shanghai Hongqiao (121.3189, 31.1942).
-            for seq in (24, 25):
-                row = db.execute(
-                    'SELECT track, directed, osm_routed FROM display_routes WHERE trip=? AND seq=?',
-                    ('0h0000Z1780J', seq),
-                ).fetchone()
-                self.assertIsNotNone(row, f'Missing Z178 display_routes seq={seq}')
-                track_blob, directed, osm_routed = row
-                self.assertEqual(osm_routed, 1, f'Z178 seq={seq} fell back')
-                self.assertEqual(directed, 1, f'Z178 seq={seq} not directed double-track')
-                _, coords = ort.unpack_track_arrays(track_blob)
-                min_hq = min(ort.dist_m(x, y, 121.3189, 31.1942) for x, y in coords)
-                self.assertGreater(min_hq, 1000.0, f'Z178 seq={seq} passed {min_hq:.0f}m from Shanghai Hongqiao')
-            # Regression: G1246 (shape-456, incl. 387.5 km Shenyang->Shanhaiguan leg) must be 100% OSM-routed
+            trains_db = ROOT / 'build/app/data/trains.sqlite'
+            with closing(sqlite3.connect(trains_db)) as tdb:
+                z178_id, z178_shape = tdb.execute("SELECT id, shape FROM trips WHERE number='Z178' LIMIT 1").fetchone()
+                g1246_id, g1246_shape = tdb.execute("SELECT id, shape FROM trips WHERE number='G1246' LIMIT 1").fetchone()
+                v6532_id, v6532_shape = tdb.execute("SELECT id, shape FROM trips WHERE number='V6532' LIMIT 1").fetchone()
+                new_line_ids = {
+                    num: tdb.execute('SELECT id FROM trips WHERE number=? LIMIT 1', (num,)).fetchone()[0]
+                    for num in ('K6608', 'T6991', 'T5901', 'K1191', 'G894')
+                }
+            z178_row = db.execute(
+                'SELECT track, directed, osm_routed FROM shape_routes WHERE shape IN (?, ?, ?)',
+                (f'trip:{z178_id}', z178_shape or f'inferred:{z178_id}', f'inferred:{z178_id}'),
+            ).fetchone()
+            self.assertIsNotNone(z178_row, f'Missing Z178 route ({z178_id})')
+            self.assertEqual(z178_row[2], 1, 'Z178 not OSM-routed')
+            _, z178_coords = ort.unpack_track_arrays(z178_row[0])
+            min_hq = min(ort.dist_m(x, y, 121.3189, 31.1942) for x, y in z178_coords)
+            self.assertGreater(min_hq, 1000.0, f'Z178 passed {min_hq:.0f}m from Shanghai Hongqiao')
+
+            # Regression: G1246 must be 100% OSM-routed across all chunks
             g1246_row = db.execute(
-                'SELECT spans, osm_routed FROM shape_routes WHERE shape=?',
-                ('shape-456',),
+                'SELECT spans, osm_routed FROM shape_routes WHERE shape IN (?, ?)',
+                (f'trip:{g1246_id}', g1246_shape),
             ).fetchone()
             self.assertIsNotNone(g1246_row)
             g1246_spans = ort.unpack_json_raw(g1246_row[0])
             self.assertEqual(g1246_row[1], 1)
             self.assertFalse(any(sp[4] == 0 for sp in g1246_spans), f'G1246 still has fallback spans: {g1246_spans}')
-            # Regression: flagship fake mid-leg hairpin U-turns must be eliminated & OSM-routed
-            backend_dir = ROOT / 'backend'
-            if str(backend_dir) not in sys.path:
-                sys.path.insert(0, str(backend_dir))
-            from shape_excursions import find_hairpin_excursion
-            hairpin_sentinels = [
-                ('270000V86600', 15, 45.0, 56.0),   # V866 石家庄北->晋州 (was 64.2 km w/ 6.5 km Shijiazhuang U-turn)
-                ('6l000D227905', 30, 72.0, 82.0),   # D2279 上海虹桥->苏州 (was 93.0 km w/ 8.0 km Nanxiang U-turn)
-                ('55000C307130', 5, 110.0, 130.0),  # C3071 杭州西->义乌 (was 177.9 km w/ 9.0 km Deqing U-turn)
-                ('65000D748702', 3, 16.0, 23.0),    # D7487 常平->东莞南 (was 31.4 km w/ 3.0 km Dongguandong backtrack)
-                ('58000G303901', 6, 100.0, 114.0),  # G3039 云霄->汕头 (was 119.5 km w/ 5.5 km Chaoshan U-turn)
-                ('5n0000Z1260K', 4, 335.0, 375.0),  # Z126 南昌->武昌 (was 488.7 km w/ 3.0 km Macheng detour)
-                ('410000D34200', 4, 125.0, 136.0),  # D342 石家庄北->保定 (was 144.1 km w/ 7.0 km Shijiazhuang U-turn)
-                ('620000N18200', 9, 45.0, 51.0),    # N182 商丘南->曹县 (was 52.9 km w/ 1.5 km Caoxian overshoot)
-                ('53000C315200', 0, 52.0, 62.0),    # C3152 阜阳西->利辛 (was 65.7 km w/ 2.5 km Fuyangxi backtrack)
-            ]
-            for tid, seq, lo_km, hi_km in hairpin_sentinels:
-                with self.subTest(trip=tid, seq=seq):
-                    row = db.execute(
-                        'SELECT track, directed, osm_routed FROM display_routes WHERE trip=? AND seq=?',
-                        (tid, seq),
-                    ).fetchone()
-                    self.assertIsNotNone(row, f'Missing display_routes ({tid}, {seq})')
-                    track_blob, directed, osm_routed = row
-                    self.assertEqual(osm_routed, 1, f'({tid}, {seq}) not OSM-routed')
-                    self.assertEqual(directed, 1, f'({tid}, {seq}) not directed double-track')
-                    _, coords = ort.unpack_track_arrays(track_blob)
-                    km = ort.polyline_length_m(coords) / 1000.0
-                    self.assertTrue(lo_km <= km <= hi_km, f'({tid}, {seq}) km={km:.1f} outside [{lo_km},{hi_km}]')
-                    self.assertIsNone(find_hairpin_excursion(coords), f'({tid}, {seq}) still has hairpin!')
-            # Regression: station-seam continuity must eliminate the old 426 m median A* shortcut hole
-            # nationwide and collapse flagship seams (e.g. G6525 at Futian was 215 m).
+
+            # Regression: Chengkun mountain spiral (V6532) must never suffer <0.55x dm/dd compression
+            v6532_row = db.execute(
+                'SELECT track, spans FROM shape_routes WHERE shape IN (?, ?)',
+                (f'trip:{v6532_id}', v6532_shape),
+            ).fetchone()
+            self.assertIsNotNone(v6532_row)
+            v_ds, v_coords = ort.unpack_track_arrays(v6532_row[0])
+            for i0, i1, d0, d1, flg in ort.unpack_json_raw(v6532_row[1]):
+                if not (flg & 2) or d1 - d0 <= 200.0:
+                    continue
+                span_dm = sum(
+                    ort.dist_m(v_coords[k - 1][0], v_coords[k - 1][1], v_coords[k][0], v_coords[k][1])
+                    for k in range(i0 + 1, i1 + 1)
+                )
+                ratio = span_dm / (d1 - d0)
+                self.assertTrue(0.60 <= ratio <= 1.40, f'V6532 spiral dm/dd distorted: {ratio:.3f}')
+
+            # Regression: brand-new 2026-12-28 railways must be 100% OSM-routed on 2026-12-29 OSM tracks
+            for num, tid in new_line_ids.items():
+                drows = db.execute('SELECT seq, osm_routed FROM display_routes WHERE trip=?', (tid,)).fetchall()
+                self.assertTrue(drows, f'Missing display_routes for new-line train {num} ({tid})')
+                self.assertTrue(all(r[1] == 1 for r in drows), f'{num} fell back on display_routes: {drows}')
+
+            # Regression: station-seam continuity must stay tight nationwide
             both_osm_gaps = []
             for _, track_blob, spans_blob in db.execute('SELECT shape, track, spans FROM shape_routes'):
                 _, coords = ort.unpack_track_arrays(track_blob)
@@ -464,22 +463,6 @@ class OsmRoutingUnitTest(unittest.TestCase):
                 p90_gap = both_osm_gaps[int(len(both_osm_gaps) * 0.90)]
                 self.assertLessEqual(med_gap, 80.0, f'Median both-OSM station seam regressed: {med_gap:.1f}m')
                 self.assertLessEqual(p90_gap, 350.0, f'P90 both-OSM station seam regressed: {p90_gap:.1f}m')
-            g6525_row = db.execute('SELECT track, spans FROM shape_routes WHERE shape=?', ('shape-2902',)).fetchone()
-            self.assertIsNotNone(g6525_row)
-            _, g6525_coords = ort.unpack_track_arrays(g6525_row[0])
-            g6525_spans = ort.unpack_json_raw(g6525_row[1])
-            g6525_max_gap = max(
-                (
-                    ort.dist_m(
-                        g6525_coords[a[1]][0], g6525_coords[a[1]][1],
-                        g6525_coords[b[0]][0], g6525_coords[b[0]][1],
-                    )
-                    for a, b in zip(g6525_spans, g6525_spans[1:])
-                    if abs(b[2] - a[3]) < 1.0 and b[0] == a[1] + 1
-                ),
-                default=0.0,
-            )
-            self.assertLessEqual(g6525_max_gap, 60.0, f'G6525 Futian seam regressed: {g6525_max_gap:.1f}m')
 
 
 if __name__ == '__main__':

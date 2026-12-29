@@ -48,12 +48,11 @@ function formatZhDuration(sec) {
   return m ? `${h} 小时 ${m} 分钟` : `${h} 小时`;
 }
 
-function isIsochroneFastTrain(number, serviceDate = '') {
+function isIsochroneFastTrain(number) {
   if (typeof isFastTrainNumber === 'function') {
-    return isFastTrainNumber(number, serviceDate);
+    return isFastTrainNumber(number);
   }
-  const lead = String(number || '').trim().toUpperCase()[0] || '';
-  return lead === 'G' || lead === 'D' || lead === 'C' || lead === 'S';
+  return /^[GTKDCS]/i.test(String(number || '').trim());
 }
 
 // Pick a compact, high-coverage set of outbound representative trips so even giant hubs

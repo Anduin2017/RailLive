@@ -280,8 +280,8 @@ function defaultDiagramClassFilter(railType, stats) {
 
 function classifyFast(number, dateStr, fastCheckFn) {
   if (typeof fastCheckFn === 'function') return Boolean(fastCheckFn(number, dateStr));
-  if (typeof isFastTrainNumber === 'function') return Boolean(isFastTrainNumber(number, dateStr));
-  return /^[GDC]/i.test(number || '');
+  if (typeof isFastTrainNumber === 'function') return Boolean(isFastTrainNumber(number));
+  return /^[GTKDC]/i.test(number || '');
 }
 
 // Assemble single-day running diagram chains from station records & active services per day offset.
