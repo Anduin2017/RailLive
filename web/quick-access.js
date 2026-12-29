@@ -84,6 +84,7 @@ function resolveShortcutAction(eventLike, context = {}) {
   if (lower === 'n') return {action: 'jump-live'};
   if (lower === 't') return {action: 'toggle-theme'};
   if (lower === 'h') return {action: 'toggle-trains'};
+  if (lower === 'u') return {action: 'toggle-construction'};
   if (lower === 'c') return {action: 'toggle-clock'};
   if (lower === 'f') return {action: 'toggle-theater'};
   return null;
@@ -343,6 +344,13 @@ if (typeof document !== 'undefined') {
             trainSwitch.checked = !trainSwitch.checked;
             trainSwitch.onchange?.();
             showToast(trainSwitch.checked ? '已显示地图列车' : '已隐藏列车（按 H 恢复）');
+          }
+          break;
+        }
+        case 'toggle-construction': {
+          if (typeof constructionRail !== 'undefined') {
+            const on = constructionRail.toggle(true);
+            showToast(on ? '已开启在建铁路（虚线）' : '已关闭在建铁路图层');
           }
           break;
         }

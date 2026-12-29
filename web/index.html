@@ -96,6 +96,7 @@
   <script defer src="./station-board.js"></script>
   <script defer src="./station-symbols.js"></script>
   <script defer src="./openrailwaymap.js"></script>
+  <script defer src="./construction-rail.js"></script>
   <script defer src="./basemap-control.js"></script>
   <script defer src="./sheet-control.js"></script>
   <script defer src="./quick-access.js"></script>
@@ -174,6 +175,7 @@
         <dt><kbd>C</kbd></dt><dd>展开或收起时间轴面板</dd>
         <dt><kbd>F</kbd></dt><dd>切换全屏观车模式</dd>
         <dt><kbd>H</kbd></dt><dd>显示或隐藏地图列车</dd>
+        <dt><kbd>U</kbd></dt><dd>显示或隐藏在建铁路（虚线）</dd>
         <dt><kbd>T</kbd></dt><dd>切换浅色 / 深色主题</dd>
         <dt><kbd>?</kbd></dt><dd>打开或关闭快捷键说明</dd>
         <dt><kbd>Esc</kbd></dt><dd>收起当前侧栏或弹窗</dd>
@@ -351,6 +353,16 @@
       <fieldset class="map-settings-switches">
         <legend>车站</legend>
         <label><span>在地图上显示车站到发提示</span><input id="map-departure-board" type="checkbox" role="switch" checked></label>
+      </fieldset>
+      <fieldset class="map-settings-switches">
+        <legend>图层</legend>
+        <label><span>显示在建铁路（虚线）</span><input id="map-show-construction" type="checkbox" role="switch"></label>
+        <div class="construction-legend" aria-label="在建铁路图例">
+          <span><i class="con-hsr"></i>高速铁路</span>
+          <span><i class="con-rr"></i>城际/快铁</span>
+          <span><i class="con-r"></i>普速铁路</span>
+        </div>
+        <p id="construction-rail-meta" class="construction-settings-meta" hidden></p>
       </fieldset>
       <fieldset class="map-settings-switches">
         <legend>列车配色</legend>

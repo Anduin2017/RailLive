@@ -183,6 +183,7 @@ function setupMapSettings() {
   });
   if (typeof themeControl !== 'undefined') themeControl.bindControls();
   if (typeof theaterMode !== 'undefined') theaterMode.bindControls();
+  if (typeof constructionRail !== 'undefined') constructionRail.bindControls();
 }
 
 setupMapSettings();
@@ -436,6 +437,7 @@ form.onsubmit = event => { event.preventDefault(); search(query.value); };
 function clearMapSelection(resetShare = true) {
   if (typeof railSpotter !== 'undefined') railSpotter.clear();
   if (typeof stationPairPicker !== 'undefined') stationPairPicker.cancelPicking(false);
+  if (typeof constructionRail !== 'undefined') constructionRail.closePopup();
   if (resetShare) syncShareState(null);
   setPanelWindow('closed');
   const pairActive = typeof stationPair !== 'undefined' && stationPair.active;
@@ -734,6 +736,7 @@ async function start() {
       'text-padding':5,'text-allow-overlap':true
     },paint:{'text-color':'#642f9d','text-halo-color':'#fff','text-halo-width':2}});
     setupBasemaps(layers,scenerySource);
+    if (typeof constructionRail !== 'undefined') constructionRail.install();
     gpsLocate.install();
     if (typeof railSpotter !== 'undefined') railSpotter.install();
     if (typeof stationPairPicker !== 'undefined') stationPairPicker.install();
@@ -786,9 +789,11 @@ async function start() {
         showStation(detail.properties.kid);
         return;
       }
+      if (typeof constructionRail !== 'undefined' && constructionRail.handleMapClick(event, true)) return;
       const railway = detail || map.queryRenderedFeatures(event.point, {layers: railwayLabels}).find(nameOf)
         || map.queryRenderedFeatures(event.point, {layers: railwayTracks}).find(nameOf);
       if (railway && nameOf(railway)) showLine(nameOf(railway), 'map');
+      else if (typeof constructionRail !== 'undefined' && constructionRail.handleMapClick(event)) return;
       else clearMapSelection();
       return;
     }
