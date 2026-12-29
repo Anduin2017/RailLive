@@ -147,14 +147,13 @@ class DataSeoPolishUnitTest(unittest.TestCase):
         # Track goes NW-SE (~125-145 deg), definitely not missing!
         self.assertTrue(110 <= axes['k1'] <= 155, axes)
 
-    def test_seo_hsr_train_epoch_classification(self):
-        # Dec 28 T/K are HSR EMU; pre-Dec 28 Nov T/K remain conventional.
-        self.assertTrue(train_classes.is_emu_train_number('G8', '20261102'))
-        self.assertTrue(train_classes.is_emu_train_number('T3288', '20261228'))
-        self.assertTrue(train_classes.is_emu_train_number('K7933', '20261228'))
-        self.assertFalse(train_classes.is_emu_train_number('T109', '20261102'))
-        self.assertFalse(train_classes.is_emu_train_number('K5131', '20261102'))
-        self.assertFalse(train_classes.is_emu_train_number('Z16', '20261228'))
+    def test_seo_hsr_train_classification(self):
+        self.assertTrue(train_classes.is_emu_train_number('G8'))
+        self.assertTrue(train_classes.is_emu_train_number('T3288'))
+        self.assertTrue(train_classes.is_emu_train_number('K7933'))
+        self.assertFalse(train_classes.is_emu_train_number('Z16'))
+        self.assertFalse(train_classes.is_emu_train_number('N109'))
+        self.assertFalse(train_classes.is_emu_train_number('V5131'))
 
 
 if __name__ == '__main__':

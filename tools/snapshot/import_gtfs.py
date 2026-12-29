@@ -70,6 +70,20 @@ def repair_overnight_arrivals(db):
     return len(updates)
 
 
+def normalize_terminal_departures(db):
+    """Clamp bogus terminal-stop departure < arrival values to arrival (train ends at terminus)."""
+    updates = db.execute("""
+        SELECT t.arrival, t.trip, t.seq
+        FROM times t
+        JOIN (SELECT trip, max(seq) AS max_seq FROM times GROUP BY trip) last
+          ON last.trip=t.trip AND last.max_seq=t.seq
+        WHERE t.arrival <> '' AND t.departure <> '' AND t.departure < t.arrival
+    """).fetchall()
+    if updates:
+        db.executemany('UPDATE times SET departure=? WHERE trip=? AND seq=?', updates)
+    return len(updates)
+
+
 def import_trip_numbers(db, archive):
     """Populate per-segment train numbers and validate change points against times."""
     db.execute("""
@@ -194,6 +208,8 @@ def main():
                                          "arrival_time", "departure_time"], "times")
         corrected_arrivals = repair_overnight_arrivals(db)
         print("Corrected overnight arrivals:", corrected_arrivals)
+        normalized_terminals = normalize_terminal_departures(db)
+        print("Normalized terminal departures:", normalized_terminals)
         multi_number_trips = import_trip_numbers(db, archive)
         print("Multi-number trips:", multi_number_trips)
         insert(db, archive, "calendar_dates", ["service_id", "date", "exception_type"], "dates")
@@ -219,6 +235,7 @@ def main():
         print("Corrected within-leg excursions:", repair_shapes(db))
         meta = next(rows(archive, "feed_info.txt"))
         meta["overnightArrivalsCorrected"] = corrected_arrivals
+        meta["terminalDeparturesNormalized"] = normalized_terminals
         for table in ("trips", "stops", "times", "shapes"):
             meta[table] = db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
         meta["numbers"] = db.execute("SELECT count(DISTINCT number) FROM trip_numbers").fetchone()[0]

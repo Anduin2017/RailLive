@@ -213,26 +213,20 @@ function motionSections(path, lines) {
   return sections;
 }
 
-function isDec28EmuScheme(firstDay = '') {
-  return typeof firstDay === 'string' && firstDay.replace(/-/g, '') >= '20261228';
-}
-
-function isFastTrainNumber(number, firstDay = '') {
-  if (/^[GDC]/i.test(number)) return true;
-  return isDec28EmuScheme(firstDay) && /^[TK]/i.test(number);
+function isFastTrainNumber(number) {
+  return /^[GTKDC]/i.test(number || '');
 }
 
 // Diverging turnout and throat approach cap scaled by train class and destination size.
 // High-speed turnouts (No. 18) allow 80 km/h while conventional turnouts (No. 12) allow 45 km/h;
 // large multi-yard hubs add longer ladder tracks and lower effective throat speed.
-function approachProfile(number, scale = 0, terminal = false, firstDay = '') {
+function approachProfile(number, scale = 0, terminal = false) {
   const s = Math.max(0, Math.min(1, Number(scale) || 0));
-  const dec28 = isDec28EmuScheme(firstDay);
   let speedKmh, length;
-  if (/^[GC]/i.test(number) || (dec28 && /^T/i.test(number))) {
+  if (/^[GCT]/i.test(number)) {
     speedKmh = 80 - 15 * s * s;
     length = 700 + 2500 * Math.pow(s, 1.5);
-  } else if (/^D/i.test(number) || (dec28 && /^K/i.test(number))) {
+  } else if (/^[DK]/i.test(number)) {
     speedKmh = 75 - 15 * s * s;
     length = 650 + 2350 * Math.pow(s, 1.5);
   } else {
@@ -407,14 +401,13 @@ function makeTrainMotion(trip) {
     return {path,state:()=>null,reason:'原始到发时刻存在矛盾，本班仅展示计划时刻。'};
   }
   const sections=motionSections(path,trip.motionLines || []);
-  const firstDay=trip.firstDay || trip.dates?.[0] || '';
   const legs=stops.slice(1).map((stop,i)=>{
     if (trip.inferredLegs && !trip.inferredLegs[i]) return null;
     const from=stops[i];
     if ([stop.at,from.at,stop.arrival,from.departure].includes(null)) return null;
     const number=trip.stops[i]?.trainNumber || trip.number;
-    const approach=approachProfile(number,trip.stops[i+1]?.scale,i+1===stops.length-1,firstDay);
-    return motionLeg(from.at,stop.at,stop.arrival-from.departure,sections,isFastTrainNumber(number,firstDay),approach);
+    const approach=approachProfile(number,trip.stops[i+1]?.scale,i+1===stops.length-1);
+    return motionLeg(from.at,stop.at,stop.arrival-from.departure,sections,isFastTrainNumber(number),approach);
   });
   function state(seconds) {
     for (let i=0;i<stops.length;i++) {
@@ -435,7 +428,6 @@ if (typeof module !== 'undefined' && module.exports) {
     peerDistance,
     motionPath,
     motionSections,
-    isDec28EmuScheme,
     isFastTrainNumber,
     approachProfile,
     motionLeg,

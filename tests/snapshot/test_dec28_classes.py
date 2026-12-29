@@ -1,4 +1,4 @@
-"""Verify 2026-12-28 high-speed T (高T) and K (高K) train classification across Python and JS."""
+"""Verify post-2026-12-28 high-speed G/T/K and CR200J D/C classification across Python and JS."""
 from contextlib import closing
 import json
 import sqlite3
@@ -36,96 +36,87 @@ def _memory_timetable():
             ('SJP', '石家庄', 38.0110, 114.4840),
         ],
     )
-    db.executemany(
-        'INSERT INTO dates VALUES(?,?,1)',
-        [
-            ('S_OLD', '20261120'),
-            ('S_NOV', '20261125'),
-            ('S_DEC28', '20261228'),
-        ],
-    )
+    db.execute("INSERT INTO dates VALUES('S1', '20261228', 1)")
     db.executemany(
         'INSERT INTO trips VALUES(?,?,?,?)',
         [
-            ('old_t1', 'T1', 'S_OLD', ''),
-            ('old_k5', 'K5', 'S_OLD', ''),
-            ('nov_z16', 'Z16', 'S_NOV', ''),
-            ('nov_n3', 'N3', 'S_NOV', ''),
-            ('nov_v5', 'V5', 'S_NOV', ''),
-            ('dec_g1', 'G1', 'S_DEC28', ''),
-            ('dec_t1', 'T1', 'S_DEC28', ''),
-            ('dec_k5', 'K5', 'S_DEC28', ''),
-            ('dec_d1', 'D1', 'S_DEC28', ''),
-            ('dec_d301', 'D301', 'S_DEC28', ''),
+            ('z16', 'Z16', 'S1', ''),
+            ('n3', 'N3', 'S1', ''),
+            ('v5', 'V5', 'S1', ''),
+            ('g1', 'G1', 'S1', ''),
+            ('t1', 'T1', 'S1', ''),
+            ('k5', 'K5', 'S1', ''),
+            ('d1', 'D1', 'S1', ''),
+            ('d3041_slow', 'D3041', 'S1', ''),
+            ('d301_fast', 'D301', 'S1', ''),
         ],
     )
     # BXP -> SJP straight-line is ~265 km:
-    # dec_d1 takes 2h30m (~106 km/h straight-line, 160 km/h CR200J);
-    # dec_d301 takes 1h15m (~212 km/h straight-line, 250 km/h EMU).
+    # d1 and d3041_slow take 2h30m (~106 km/h straight-line, 160 km/h CR200J);
+    # d301_fast takes 1h15m (~212 km/h straight-line, 250 km/h EMU).
     db.executemany(
         'INSERT INTO times VALUES(?,?,?,?,?)',
         [
-            ('dec_d1', 'BXP', 1, '08:00:00', '08:00:00'),
-            ('dec_d1', 'SJP', 2, '10:30:00', '10:30:00'),
-            ('dec_d301', 'BXP', 1, '08:00:00', '08:00:00'),
-            ('dec_d301', 'SJP', 2, '09:15:00', '09:15:00'),
+            ('d1', 'BXP', 1, '08:00:00', '08:00:00'),
+            ('d1', 'SJP', 2, '10:30:00', '10:30:00'),
+            ('d3041_slow', 'BXP', 1, '08:00:00', '08:00:00'),
+            ('d3041_slow', 'SJP', 2, '10:30:00', '10:30:00'),
+            ('d301_fast', 'BXP', 1, '08:00:00', '08:00:00'),
+            ('d301_fast', 'SJP', 2, '09:15:00', '09:15:00'),
         ],
     )
     return db
 
 
 class Dec28TrainClassTest(unittest.TestCase):
-    def test_prefix_sets_by_timetable_era(self):
-        self.assertIn('T', conventional_prefixes('20261120'))
-        self.assertIn('K', conventional_prefixes('20261120'))
-        self.assertNotIn('T', emu_prefixes('20261120'))
-        self.assertNotIn('K', emu_prefixes('20261120'))
-
-        self.assertEqual(conventional_prefixes('20261125'), frozenset('ZNV'))
-        self.assertEqual(emu_prefixes('20261209'), frozenset('GDC'))
-        self.assertEqual(fast_prefixes('20261209'), frozenset('GDCS'))
-
-        self.assertEqual(conventional_prefixes('20261228'), frozenset('ZNV'))
-        self.assertEqual(emu_prefixes('20261228'), frozenset('GTKDC'))
-        self.assertEqual(fast_prefixes('20261228'), frozenset('GTKDCS'))
+    def test_canonical_prefix_sets(self):
+        self.assertEqual(conventional_prefixes(), frozenset('ZNV'))
+        self.assertEqual(emu_prefixes(), frozenset('GTKDC'))
+        self.assertEqual(fast_prefixes(), frozenset('GTKDCS'))
 
     def test_high_speed_and_conventional_trip_sets(self):
         with closing(_memory_timetable()) as db:
             ordinary = conventional_trips(db)
             hsr = high_speed_trips(db)
 
-        self.assertEqual(ordinary, {'old_t1', 'old_k5', 'nov_z16', 'nov_n3', 'nov_v5'})
-        self.assertEqual(hsr, {'dec_g1', 'dec_t1', 'dec_k5', 'dec_d301'})
+        self.assertEqual(ordinary, {'z16', 'n3', 'v5'})
+        # Regression: 160 km/h CR200J D3041 must NOT be forced into hsr_strict by number alone.
+        self.assertEqual(hsr, {'g1', 't1', 'k5', 'd301_fast'})
+        self.assertNotIn('d3041_slow', hsr)
         self.assertTrue(ordinary.isdisjoint(hsr))
 
-    def test_js_train_motion_matches_dec28_scheme(self):
+    def test_js_train_motion_matches_post_dec28_scheme(self):
         script = f"""
         const fs = require('fs');
         const vm = require('vm');
         const env = {{}};
         vm.runInNewContext(fs.readFileSync({json.dumps(str(ROOT / 'web/train-motion.js'))}, 'utf8'), env);
         const out = {{
-          oldT_fast: env.isFastTrainNumber('T1', '20261120'),
-          oldK_fast: env.isFastTrainNumber('K5', '20261120'),
-          decT_fast: env.isFastTrainNumber('T1', '20261228'),
-          decK_fast: env.isFastTrainNumber('K5', '2026-12-28'),
-          decZ_fast: env.isFastTrainNumber('Z16', '20261228'),
-          oldT_approach: Math.round(env.approachProfile('T1', 0, false, '20261120').speed * 3.6),
-          decT_approach: Math.round(env.approachProfile('T1', 0, false, '20261228').speed * 3.6),
-          decK_approach: Math.round(env.approachProfile('K5', 0, false, '20261228').speed * 3.6),
+          g_fast: env.isFastTrainNumber('G1'),
+          t_fast: env.isFastTrainNumber('T1'),
+          k_fast: env.isFastTrainNumber('K5'),
+          d_fast: env.isFastTrainNumber('D101'),
+          z_fast: env.isFastTrainNumber('Z16'),
+          n_fast: env.isFastTrainNumber('N3'),
+          v_fast: env.isFastTrainNumber('V866'),
+          t_approach: Math.round(env.approachProfile('T1', 0, false).speed * 3.6),
+          k_approach: Math.round(env.approachProfile('K5', 0, false).speed * 3.6),
+          z_approach: Math.round(env.approachProfile('Z16', 0, false).speed * 3.6),
         }};
         console.log(JSON.stringify(out));
         """
         raw = subprocess.check_output(['node', '-e', script], text=True)
         result = json.loads(raw)
-        self.assertFalse(result['oldT_fast'])
-        self.assertFalse(result['oldK_fast'])
-        self.assertTrue(result['decT_fast'])
-        self.assertTrue(result['decK_fast'])
-        self.assertFalse(result['decZ_fast'])
-        self.assertEqual(result['oldT_approach'], 45)
-        self.assertEqual(result['decT_approach'], 80)
-        self.assertEqual(result['decK_approach'], 75)
+        self.assertTrue(result['g_fast'])
+        self.assertTrue(result['t_fast'])
+        self.assertTrue(result['k_fast'])
+        self.assertTrue(result['d_fast'])
+        self.assertFalse(result['z_fast'])
+        self.assertFalse(result['n_fast'])
+        self.assertFalse(result['v_fast'])
+        self.assertEqual(result['t_approach'], 80)
+        self.assertEqual(result['k_approach'], 75)
+        self.assertEqual(result['z_approach'], 45)
 
 
 if __name__ == '__main__':

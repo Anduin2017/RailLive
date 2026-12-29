@@ -58,15 +58,11 @@ class PythonJsParityTest(unittest.TestCase):
             self.assertAlmostEqual(js['roundtrip'][1], lat, delta=1e-6, msg=f'{name} roundtrip lat drift')
 
     def test_fast_train_classification_parity(self):
-        cases = [
-            (num, day)
-            for num in ('G1', 'G1211', 'D301', 'C2001', 'T18', 'T712', 'K5131', 'K7933', 'Z16', 'N4', 'V866', 'S201', 'Y1', '6095')
-            for day in ('', '20261102', '20261227', '2026-12-27', '20261228', '2026-12-28', '20270101')
-        ]
+        cases = ('G1', 'G1211', 'T1', 'T712', 'K5', 'K7933', 'D1', 'D301', 'C2001', 'Z16', 'N4', 'V866', 'S201', 'Y720')
         node_code = (
             "const motion = require(process.argv[1]);\n"
             "const cases = JSON.parse(process.argv[2]);\n"
-            "process.stdout.write(JSON.stringify(cases.map(([n, d]) => motion.isFastTrainNumber(n, d))));\n"
+            "process.stdout.write(JSON.stringify(cases.map(n => motion.isFastTrainNumber(n))));\n"
         )
         proc = subprocess.run(
             ['node', '-e', node_code, str(ROOT / 'web/train-motion.js'), json.dumps(cases)],
@@ -75,9 +71,9 @@ class PythonJsParityTest(unittest.TestCase):
             check=True,
         )
         js_flags = json.loads(proc.stdout)
-        for (num, day), js_flag in zip(cases, js_flags):
-            py_flag = tc.is_fast_train_number(num, day)
-            self.assertEqual(py_flag, js_flag, f'Python vs JS mismatch for ({num!r}, {day!r})')
+        for num, js_flag in zip(cases, js_flags):
+            py_flag = tc.is_fast_train_number(num)
+            self.assertEqual(py_flag, js_flag, f'Python vs JS mismatch for {num!r}')
 
 
 if __name__ == '__main__':

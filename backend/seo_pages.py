@@ -9,7 +9,7 @@ import re
 import sqlite3
 
 from server import DB, GRAPH, line_details, query_catalog, station_details
-from train_classes import is_emu_train_number, trip_first_days
+from train_classes import is_emu_train_number
 
 SITE_ORIGIN = "https://raillive.anduinlab.com"
 SITE_NAME = "中国铁路实况 · RailLive"
@@ -79,14 +79,8 @@ def clock_sort_key(train: dict) -> tuple[int, str]:
     return (999999, str(train.get("number") or ""))
 
 
-def is_hsr_train(number: str, first_day: str = "") -> bool:
-    return is_emu_train_number(number, first_day)
-
-
-@lru_cache(maxsize=1)
-def _cached_trip_first_days() -> dict[str, str]:
-    with closing(sqlite3.connect(f"{DB.as_uri()}?mode=ro", uri=True)) as db:
-        return trip_first_days(db)
+def is_hsr_train(number: str) -> bool:
+    return is_emu_train_number(number)
 
 
 def colloquial_line_aliases(name: str, raw_aliases: list[str] | tuple[str, ...]) -> list[str]:
@@ -557,7 +551,6 @@ def render_line_page(db: sqlite3.Connection, slug: str) -> str | None:
 def sample_representative_trains(
     trains: list[dict],
     limit: int = SAMPLE_TRAIN_LIMIT,
-    first_days: dict[str, str] | None = None,
 ) -> tuple[list[dict], int, int]:
     by_number: dict[str, dict] = {}
     for item in trains:
@@ -568,12 +561,7 @@ def sample_representative_trains(
         if existing is None or clock_sort_key(item) < clock_sort_key(existing):
             by_number[num] = item
     ordered = sorted(by_number.values(), key=clock_sort_key)
-    epochs = first_days or {}
-    hsr_count = sum(
-        1
-        for item in ordered
-        if is_hsr_train(str(item.get("number") or ""), epochs.get(str(item.get("id") or ""), ""))
-    )
+    hsr_count = sum(1 for item in ordered if is_hsr_train(str(item.get("number") or "")))
     if len(ordered) <= limit:
         return ordered, len(ordered), hsr_count
     chosen_indices = []
@@ -632,7 +620,6 @@ def render_station_page(db: sqlite3.Connection, code: str) -> str | None:
 
     sampled_trains, unique_count, hsr_count = sample_representative_trains(
         details.get("trains") or [],
-        first_days=_cached_trip_first_days(),
     )
     reg_count = max(0, unique_count - hsr_count)
 

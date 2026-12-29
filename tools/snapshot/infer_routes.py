@@ -7,7 +7,7 @@ import json
 import math
 
 from corridor_paths import CorridorNetwork
-from departure_paths import CONVENTIONAL_LINES, conventional_trips, high_speed_trips, inherited_shapes, trip_first_days
+from departure_paths import CONVENTIONAL_LINES, conventional_trips, high_speed_trips, inherited_shapes
 from train_classes import plausible_leg_average_kmh
 from train_relations import metres, point, seconds, unpack
 
@@ -49,7 +49,6 @@ def infer_routes(src, out):
 
     ordinary = conventional_trips(src)
     high_speed = high_speed_trips(src)
-    first_days = trip_first_days(src)
 
     @lru_cache(maxsize=None)
     def segment(station,dest,line,fast,is_ordinary=False):
@@ -93,7 +92,7 @@ def infer_routes(src, out):
         coords, legs = [], []
         fast = trip in high_speed
         is_ordinary = trip in ordinary
-        max_avg_kmh = plausible_leg_average_kmh(number, first_days.get(trip, ''), is_ordinary=is_ordinary)
+        max_avg_kmh = plausible_leg_average_kmh(number, is_ordinary=is_ordinary)
         for (station,_,dep),(dest,arr,_) in zip(calls[trip],calls[trip][1:]):
             line = CONVENTIONAL_LINES.get(frozenset((station,dest))) if is_ordinary else None
             result = segment(station,dest,line,fast,is_ordinary)
