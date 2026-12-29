@@ -74,6 +74,7 @@ class ConstructionRailUnitTest(unittest.TestCase):
         for cls, name, speed, open_date, seg_km, poly in data['lines']:
             self.assertIn(cls, ('HSR', 'RR', 'R'))
             self.assertNotIn('地铁', name)
+            self.assertIsInstance(open_date, str)
             self.assertGreaterEqual(speed, 0)
             self.assertGreaterEqual(seg_km, 0)
             coords = ext.decode_polyline5(poly)
