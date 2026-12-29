@@ -65,6 +65,7 @@ function setupBasemaps(layers, scenerySource) {
       credit.hidden = true;
       for (const [id,visibility] of previousVisibility) map.setLayoutProperty(id,'visibility',visibility);
       previousVisibility.clear();
+      if (typeof constructionRail !== 'undefined') constructionRail.setSuppressed(false);
     }
     baseMode=mode;
     try { localStorage.setItem(blankPreference,String(mode==='blank')); } catch {}
@@ -124,6 +125,7 @@ function setupBasemaps(layers, scenerySource) {
         previousVisibility.set(id,map.getLayoutProperty(id,'visibility') || 'visible');
         map.setLayoutProperty(id,'visibility','none');
       }
+      if (typeof constructionRail !== 'undefined') constructionRail.setSuppressed(true);
       setStatus('');
     };
     const fail=limited => {
