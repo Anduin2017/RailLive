@@ -1,7 +1,10 @@
 'use strict';
 
-function openStationBoard(station) {
-  const boardWindow = el('aside', null, sidebar, 'station-board-window');
+const stationCalendarCache = new Map();
+
+function openStationBoard(station, container) {
+  const target = container || sidebar;
+  const boardWindow = el('section', null, target, 'station-board-inline');
   boardWindow.id = 'station-board';
   boardWindow.setAttribute('aria-label', station.name + '\u5230\u53d1\u65f6\u523b\u8868');
   const host = el('div', null, boardWindow, 'station-live');
@@ -10,9 +13,14 @@ function openStationBoard(station) {
     return;
   }
   async function load() {
+    if (stationCalendarCache.has(station.id)) {
+      if (host.isConnected) showStationBoard(host, station, stationCalendarCache.get(station.id));
+      return;
+    }
     host.textContent = '\u6b63\u5728\u8bfb\u53d6\u65f6\u523b\u8868\u2026';
     try {
       const data = await get('/api/station-calendar/' + encodeURIComponent(station.id));
+      stationCalendarCache.set(station.id, data);
       if (host.isConnected) showStationBoard(host, station, data);
     } catch {
       if (!host.isConnected) return;

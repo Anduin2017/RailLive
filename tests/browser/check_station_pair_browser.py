@@ -138,21 +138,8 @@ async def _run_desktop(ev, wait):
     await ev("document.querySelector('.pair-row').click()")
     await wait("!stationPair.active && !map.getSource('station-pair-routes') && Boolean(document.querySelector('#open-trip-diagram') || document.querySelector('.journey-card'))")
 
-    # 6. Station Card inline destination picker: Beijing South -> Shanghai Hongqiao
-    await ev("showStation('VNP'); true")
-    await wait("Boolean(document.querySelector('#open-station-pair'))")
-    await ev("document.querySelector('#open-station-pair').click()")
-    await wait("Boolean(document.querySelector('#station-pair-dest-input')) && !document.querySelector('.pair-inline-picker').hidden")
-    await ev("""(() => {
-      const inp = document.querySelector('#station-pair-dest-input');
-      inp.value = '上海虹桥';
-      inp.dispatchEvent(new Event('input', {bubbles: true}));
-    })()""")
-    await wait("document.querySelectorAll('.pair-inline-option').length >= 1")
-    await ev("""(() => {
-      const opt = [...document.querySelectorAll('.pair-inline-option')].find(b => b.textContent.includes('上海虹桥'));
-      opt.click();
-    })()""")
+    # 6. Global Station-to-Station direct lookup by IDs: Beijing South -> Shanghai Hongqiao
+    await ev("stationPair.openByIds('VNP', 'AOH', {dateStr: '2026-12-28'}); true")
     await wait("stationPair.active && stationPair.state?.from?.name === '北京南' && stationPair.state?.to?.name === '上海虹桥' && !stationPair.state.scanning")
     vnp_aoh = await ev("""(() => ({
       count: stationPair.state.trains.length,

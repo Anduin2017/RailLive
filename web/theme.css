@@ -44,7 +44,6 @@
 :root[data-theme=dark] .map-panel-tools,
 :root[data-theme=dark] .sidebar,
 :root[data-theme=dark] #live-clock,
-:root[data-theme=dark] .station-board-window,
 :root[data-theme=dark] .catalog-dialog {
   background: #141d26;
   border-color: #2a3a4a;
@@ -64,7 +63,6 @@
 :root[data-theme=dark] .station-tabs button[aria-pressed=true],
 :root[data-theme=dark] .station-filters button[aria-pressed=true],
 :root[data-theme=dark] .live-playback [aria-pressed=true],
-:root[data-theme=dark] .station-panel-switch button[aria-pressed=true],
 :root[data-theme=dark] .theme-segmented button[aria-pressed=true] {
   background: #247862;
   border-color: #2c8f75;
@@ -198,6 +196,10 @@
 :root[data-theme=dark] .station-facts {
   background: #18232e;
   border-color: #263646;
+}
+:root[data-theme=dark] .station-overview-card .station-facts {
+  background: transparent;
+  border: 0;
 }
 :root[data-theme=dark] .station-line {
   background: #18232e;
@@ -1014,6 +1016,31 @@
   color: #e5eff5;
   box-shadow: 0 8px 28px #00000088;
 }
+:root[data-theme=dark] .isochrone-panel.isochrone-inline {
+  background: #141f2a;
+  border-color: #253445;
+  box-shadow: none;
+}
+:root[data-theme=dark] .station-overview-card {
+  background: #141f2a;
+  border-color: #253445;
+}
+:root[data-theme=dark] .station-call-summary,
+:root[data-theme=dark] .station-call-stat+.station-call-stat {
+  border-color: #253445;
+}
+:root[data-theme=dark] .station-call-stat {
+  color: #9bb1c1;
+}
+:root[data-theme=dark] .station-call-stat:hover {
+  background: #1c2c3a;
+}
+:root[data-theme=dark] .station-call-stat strong {
+  color: #7ee3b5;
+}
+:root[data-theme=dark] .station-board-inline {
+  color: #dce9f2;
+}
 :root[data-theme=dark] .iso-title,
 :root[data-theme=dark] .iso-hours-val,
 :root[data-theme=dark] .iso-popup-title {
@@ -1045,35 +1072,10 @@
 }
 
 /* Station-to-Station (A -> B) Direct Train & Multi-Corridor dark theme */
-:root[data-theme=dark] .pair-inline-picker {
-  background: #15212c;
-  border-color: #2a3d4e;
-}
-:root[data-theme=dark] .pair-inline-input,
 :root[data-theme=dark] .pair-date-input {
   background: #101922;
   border-color: #304558;
   color: #e5eff5;
-}
-:root[data-theme=dark] .pair-inline-go {
-  background: #247862;
-  border-color: #2c8f75;
-  color: #f4fbf8;
-}
-:root[data-theme=dark] .pair-inline-go:hover {
-  background: #2c8f75;
-}
-:root[data-theme=dark] .pair-inline-option {
-  background: #182532;
-  border-color: #2a3c4e;
-  color: #dcebf3;
-}
-:root[data-theme=dark] .pair-inline-option:hover {
-  background: #223446;
-  border-color: #3d5a73;
-}
-:root[data-theme=dark] .pair-inline-option small {
-  color: #8ea5b5;
 }
 :root[data-theme=dark] .pair-swap-btn,
 :root[data-theme=dark] .pair-edit-btn {

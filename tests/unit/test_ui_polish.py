@@ -9,8 +9,10 @@ ROOT = Path(__file__).resolve().parents[2]
 class UiPolishAndTelecodeUnitTest(unittest.TestCase):
     def test_css_and_js_polish_rules_present(self):
         app_css = (ROOT / 'web/app.css').read_text(encoding='utf-8')
-        self.assertIn('top:var(--top-right-clear,', app_css)
-        self.assertIn('.sidebar[data-window=info]:has(>#panel:empty):not(:has(#station-board)){display:none}', app_css)
+        self.assertIn('.sidebar[data-window=info]:has(>#panel:empty){display:none}', app_css)
+        self.assertIn('.station-overview-card{', app_css)
+        self.assertIn('.station-board-inline{', app_css)
+        self.assertIn('.isochrone-panel.isochrone-inline{', app_css)
         self.assertIn('.live-heading{gap:4px;flex-wrap:nowrap}', app_css)
         self.assertIn('.live-heading strong{display:none}', app_css)
         self.assertIn('.region-status[hidden]{display:none}', app_css)
@@ -21,9 +23,7 @@ class UiPolishAndTelecodeUnitTest(unittest.TestCase):
 
         theme_css = (ROOT / 'web/theme.css').read_text(encoding='utf-8')
         self.assertIn(':root[data-theme=dark] .train-color-legend span::before', theme_css)
-
-        app_js = (ROOT / 'web/app.js').read_text(encoding='utf-8')
-        self.assertIn('--top-right-clear', app_js)
+        self.assertIn(':root[data-theme=dark] .station-overview-card', theme_css)
 
     def test_static_data_telecode_search_and_catalog_match(self):
         node_code = r"""

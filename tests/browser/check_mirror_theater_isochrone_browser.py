@@ -113,14 +113,14 @@ async def _run_desktop(ev, wait):
     await wait("!lineDiagram.isOpen && !document.body.classList.contains('diagram-split-open')")
     assert await ev("!document.querySelector('.diagram-mirror-marker')")
 
-    # 3. Station Direct-Train Isochrone Reachability Wave (Lhasa -> super fast 11 trips, 40+ stations!)
+    # 3. Station Direct-Train Isochrone Reachability Wave via unified "通达范围" tab (Lhasa -> super fast!)
     await ev("""(async () => {
       const hits = await get('/api/search?q=拉萨');
       const st = hits.stations.find(s => s.name === '拉萨') || hits.stations[0];
       await showStation(st.id);
     })()""")
-    await wait("!!document.querySelector('#open-station-isochrone')")
-    await ev("document.querySelector('#open-station-isochrone').click()")
+    await wait("!!document.querySelector('[data-station-tab=reach]')")
+    await ev("document.querySelector('[data-station-tab=reach]').click()")
     await wait("!document.querySelector('#isochrone-panel').hidden && stationIsochrone.state?.complete === true")
 
     iso_4h = await ev("""(() => ({
@@ -129,10 +129,10 @@ async def _run_desktop(ev, wait):
       summary: document.querySelector('.iso-summary').textContent,
       srcFeatures: map.getSource('station-isochrone')?._data?.features?.length || 0,
       isoOpenClass: document.body.classList.contains('isochrone-open'),
-      boardDisplay: getComputedStyle(document.querySelector('#station-board')).display,
+      isInline: document.querySelector('#isochrone-panel').classList.contains('isochrone-inline'),
     }))()""")
     assert '拉萨' in iso_4h['title'] and iso_4h['srcFeatures'] >= 5, iso_4h
-    assert iso_4h['isoOpenClass'] and iso_4h['boardDisplay'] == 'none', iso_4h
+    assert iso_4h['isoOpenClass'] and iso_4h['isInline'], iso_4h
 
     # Slide to Full Direct (13) -> unlocks overnight long-distance stations (Xining, Beijing West, etc.)!
     await ev("""(() => {
@@ -146,9 +146,9 @@ async def _run_desktop(ev, wait):
     }))()""")
     assert iso_all['hoursText'] == '全直达' and iso_all['srcFeatures'] > iso_4h['srcFeatures'], (iso_4h, iso_all)
 
-    # Close isochrone -> removes layers cleanly
-    await ev("document.querySelector('.iso-close').click()")
-    await wait("document.querySelector('#isochrone-panel').hidden")
+    # Switching away from 通达范围 tab -> removes isochrone layers cleanly!
+    await ev("document.querySelector('[data-station-tab=info]').click()")
+    await wait("!stationIsochrone.active")
     assert await ev("!map.getSource('station-isochrone')")
 
     print('Desktop Mirror + Theater/LightTrails + Station Isochrone passed.')

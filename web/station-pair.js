@@ -780,96 +780,6 @@ if (typeof document !== 'undefined') {
       return openByIds(resA.station.id, resB.station.id, opts);
     }
 
-    // Compact inline destination picker rendered inside a Station Card when user clicks "站到站查询".
-    function createInlinePicker(fromStation) {
-      const wrap = document.createElement('div');
-      wrap.className = 'pair-inline-picker';
-      wrap.hidden = true;
-
-      const formRow = document.createElement('form');
-      formRow.className = 'pair-inline-form';
-      const input = document.createElement('input');
-      input.type = 'search';
-      input.id = 'station-pair-dest-input';
-      input.className = 'pair-inline-input';
-      input.placeholder = `从${fromStation.name}出发，输入到达站…`;
-      input.autocomplete = 'off';
-      input.spellcheck = false;
-      input.setAttribute('aria-label', `从${fromStation.name}出发的到达站`);
-      const goBtn = document.createElement('button');
-      goBtn.type = 'submit';
-      goBtn.className = 'pair-inline-go';
-      goBtn.textContent = '对比';
-      formRow.append(input, goBtn);
-
-      const suggestBox = document.createElement('div');
-      suggestBox.className = 'pair-inline-suggest';
-      suggestBox.hidden = true;
-      wrap.append(formRow, suggestBox);
-
-      let timer = null;
-      let reqId = 0;
-      let lastMatches = [];
-
-      const renderSuggest = (stations) => {
-        lastMatches = stations;
-        suggestBox.replaceChildren();
-        if (!stations.length) {
-          suggestBox.hidden = true;
-          return;
-        }
-        for (const st of stations) {
-          const item = action(suggestBox, st.name, () => {
-            void openByIds(fromStation.id, st.id);
-          }, 'pair-inline-option');
-          if (st.id) el('small', st.id, item);
-        }
-        suggestBox.hidden = false;
-      };
-
-      input.oninput = () => {
-        clearTimeout(timer);
-        const raw = input.value.trim();
-        if (!raw) {
-          renderSuggest([]);
-          return;
-        }
-        const myReq = ++reqId;
-        timer = setTimeout(async () => {
-          try {
-            const stripped = raw.length > 2 && raw.endsWith('站') ? raw.slice(0, -1) : raw;
-            const hits = await get('/api/search?' + new URLSearchParams({q: stripped, scope: 'station'}));
-            if (myReq !== reqId) return;
-            const list = (hits?.stations || [])
-              .filter(s => !s.sourceOnly && s.id !== fromStation.id)
-              .slice(0, 6);
-            renderSuggest(list);
-          } catch {
-            if (myReq === reqId) renderSuggest([]);
-          }
-        }, 120);
-      };
-
-      formRow.onsubmit = async (ev) => {
-        ev.preventDefault();
-        const raw = input.value.trim();
-        if (!raw) return;
-        const stripped = raw.length > 2 && raw.endsWith('站') ? raw.slice(0, -1) : raw;
-        const exact = lastMatches.find(s => s.name === raw || s.name === stripped || s.id.toUpperCase() === stripped.toUpperCase());
-        if (exact) {
-          void openByIds(fromStation.id, exact.id);
-          return;
-        }
-        if (lastMatches.length === 1) {
-          void openByIds(fromStation.id, lastMatches[0].id);
-          return;
-        }
-        await openByNames(fromStation.name, raw, {explicit: true, arrow: true});
-      };
-
-      return {wrap, input};
-    }
-
     return {
       get active() { return active; },
       get state() { return state; },
@@ -877,7 +787,6 @@ if (typeof document !== 'undefined') {
       openByStations,
       openByIds,
       openByNames,
-      createInlinePicker,
       handleMapClick,
       clear
     };
