@@ -45,6 +45,42 @@ async def check(ev, wait):
     assert await ev("!visible('#query')")
     await ev("q('#sheet-handle').click()")
     await wait("sidebar.dataset.expanded==='true'")
+    # 1. Android Chrome address-bar resize mid-drag must NOT abort pull-down and weld sheet to full!
+    await ev("""(() => {
+      const h = q('#sheet-handle');
+      h.dispatchEvent(new PointerEvent('pointerdown', {pointerId: 11, isPrimary: true, button: 0, clientY: 16, bubbles: true}));
+      window.dispatchEvent(new PointerEvent('pointermove', {pointerId: 11, isPrimary: true, button: 0, clientY: 120, bubbles: true}));
+      window.dispatchEvent(new Event('resize'));
+      window.dispatchEvent(new PointerEvent('pointerup', {pointerId: 11, isPrimary: true, button: 0, clientY: 140, bubbles: true}));
+    })()""")
+    await wait("sidebar.dataset.expanded==='false'")
+    # 2. Real finger tap (pointerdown + pointerup, <6px slop) on #sheet-handle toggles half -> full -> half!
+    await ev("""(() => {
+      const h = q('#sheet-handle');
+      h.dispatchEvent(new PointerEvent('pointerdown', {pointerId: 12, isPrimary: true, button: 0, clientY: 420, bubbles: true}));
+      window.dispatchEvent(new PointerEvent('pointerup', {pointerId: 12, isPrimary: true, button: 0, clientY: 421, bubbles: true}));
+    })()""")
+    await wait("sidebar.dataset.expanded==='true'")
+    # 3. Android Chrome pointercancel mid-pull collapses cleanly to half instead of snapping back to full!
+    await ev("""(() => {
+      const h = q('#sheet-handle');
+      h.dispatchEvent(new PointerEvent('pointerdown', {pointerId: 13, isPrimary: true, button: 0, clientY: 16, bubbles: true}));
+      window.dispatchEvent(new PointerEvent('pointermove', {pointerId: 13, isPrimary: true, button: 0, clientY: 110, bubbles: true}));
+      window.dispatchEvent(new PointerEvent('pointercancel', {pointerId: 13, isPrimary: true, button: 0, clientY: 110, bubbles: true}));
+    })()""")
+    await wait("sidebar.dataset.expanded==='false'")
+    # 4. Dragging down from title heading (.panel-heading non-button text) also collapses full -> half!
+    await ev("q('#sheet-handle').click()")
+    await wait("sidebar.dataset.expanded==='true'")
+    await ev("""(() => {
+      const title = q('#panel .panel-heading h2');
+      title.dispatchEvent(new PointerEvent('pointerdown', {pointerId: 14, isPrimary: true, button: 0, clientY: 56, bubbles: true}));
+      window.dispatchEvent(new PointerEvent('pointermove', {pointerId: 14, isPrimary: true, button: 0, clientY: 170, bubbles: true}));
+      window.dispatchEvent(new PointerEvent('pointerup', {pointerId: 14, isPrimary: true, button: 0, clientY: 185, bubbles: true}));
+    })()""")
+    await wait("sidebar.dataset.expanded==='false'")
+    await ev("q('#sheet-handle').click()")
+    await wait("sidebar.dataset.expanded==='true'")
     await ev("q('#sheet-minimize').click()")
     assert await ev("sidebar.hidden && sidebar.dataset.expanded==='false'")
     await ev("q('#sidebar-toggle').click()")
