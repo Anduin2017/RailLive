@@ -50,6 +50,12 @@ function shouldResetSheetOnResize({hasMotion, hasActiveDrag}) {
   return Boolean(hasMotion && !hasActiveDrag);
 }
 
+function resolveResizeTarget({target = null, expanded = false}) {
+  // If resize fires while the post-release spring is already settling toward half/closed,
+  // land on the chosen target instead of snapping back to the pre-drag expanded state.
+  return target || (expanded ? 'full' : 'half');
+}
+
 if (typeof document !== 'undefined') {
   const sheetSidebar = document.querySelector('#sidebar');
   const sheetHandle = document.querySelector('#sheet-handle');
@@ -228,7 +234,6 @@ if (typeof document !== 'undefined') {
   });
   window.addEventListener('pointerup', event => releaseSheet(event, false));
   window.addEventListener('pointercancel', event => releaseSheet(event, true));
-  sheetHandle.addEventListener('lostpointercapture', event => releaseSheet(event, true));
 
   sheetHandle.onclick = () => {
     if (suppressHandleClick) {
@@ -243,7 +248,9 @@ if (typeof document !== 'undefined') {
   window.addEventListener('resize', () => {
     if (!sheetMotion) return;
     if (shouldResetSheetOnResize({hasMotion: Boolean(sheetMotion), hasActiveDrag: Boolean(sheetDrag)})) {
-      resetSheet(sheetMotion.expanded);
+      const destination = resolveResizeTarget(sheetMotion);
+      if (destination === 'closed') closeInfoPanel();
+      else resetSheet(destination === 'full');
     } else {
       sheetMotion.height = innerHeight;
     }
@@ -257,6 +264,7 @@ if (typeof module !== 'undefined' && module.exports) {
     SHEET_FLICK_MIN_PX,
     resistedTravel,
     resolveSheetTarget,
-    shouldResetSheetOnResize
+    shouldResetSheetOnResize,
+    resolveResizeTarget
   };
 }

@@ -53,6 +53,13 @@ assert.equal(sc.shouldResetSheetOnResize({hasMotion: true, hasActiveDrag: true})
 assert.equal(sc.shouldResetSheetOnResize({hasMotion: true, hasActiveDrag: false}), true);
 assert.equal(sc.shouldResetSheetOnResize({hasMotion: false, hasActiveDrag: false}), false);
 
+// 6. If resize fires during the post-release spring animation, land on the intended target
+//    instead of snapping back to the pre-drag expanded state.
+assert.equal(sc.resolveResizeTarget({target: 'half', expanded: true}), 'half');
+assert.equal(sc.resolveResizeTarget({target: 'closed', expanded: true}), 'closed');
+assert.equal(sc.resolveResizeTarget({target: 'full', expanded: false}), 'full');
+assert.equal(sc.resolveResizeTarget({target: null, expanded: true}), 'full');
+
 process.stdout.write('OK\n');
 """
         proc = subprocess.run(
