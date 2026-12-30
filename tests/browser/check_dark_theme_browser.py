@@ -47,9 +47,9 @@ async def check_desktop(ev, wait):
     assert await ev("map.getPaintProperty('background', 'background-color') === '#0d131a'")
 
     # 4. Dynamic train & station layers (trip-line, selected-train-caption, selected-station-name) adopt dark palette.
-    await ev("liveTimeline.jump(liveTimeline.midnight('2026-11-19') + 45000 * 1000)")
-    await ev("query.value = 'G1211'; form.requestSubmit()")
-    await wait("panel.querySelector('h2')?.textContent.includes('G1211') && !!map.getLayer('selected-train-caption')")
+    await ev("liveTimeline.jump(liveTimeline.midnight('2026-12-29') + 36000 * 1000)")
+    await ev("query.value = 'G1006'; form.requestSubmit()")
+    await wait("panel.querySelector('h2')?.textContent.includes('G1006') && !!map.getLayer('selected-train-caption')")
     train_dark = await ev("""({
         tripLine: map.getPaintProperty('trip-line', 'line-color'),
         captionColor: map.getPaintProperty('selected-train-caption', 'text-color'),

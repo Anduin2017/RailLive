@@ -393,8 +393,7 @@
   box-shadow: 0 -8px 28px rgba(10, 22, 26, 0.34);
 }
 body.diagram-split-open #live-clock,
-body.diagram-split-open .catalog-dock,
-body.diagram-split-open .station-board-window {
+body.diagram-split-open .catalog-dock {
   display: none !important;
 }
 .diagram-hdr-btn[aria-pressed=true],

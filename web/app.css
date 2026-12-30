@@ -263,7 +263,7 @@ td button{padding:1px 3px;max-width:100%;text-align:left}
 .station-live .board-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:3px 4px;width:100%;padding:6px;margin:4px 0;border:1px solid #d8e4dc;border-radius:7px;background:white;text-align:left;font-size:13px}
 .board-countdown{justify-self:end;font-size:15px;line-height:1.3;font-weight:700;font-variant-numeric:tabular-nums;color:#285e52}
 .board-countdown.imminent{color:#a44819}
-.board-call-kind{margin-left:7px;font-size:11px;color:#52665c;font-weight:500}
+.board-call-kind{margin-left:7px;font-size:11px;color:#52665c;font-weight:500;white-space:nowrap;display:inline-block}
 .board-row small{grid-column:1/-1;color:#52665c}
 .board-arrivals .board-row{border-left:3px solid #37816a}
 .station-live .board-row:hover{background:#eff6f1}

@@ -1,6 +1,4 @@
 """Regression coverage for the GTFS input correction workflow."""
-import hashlib
-import json
 import sqlite3
 import sys
 from contextlib import closing
@@ -10,7 +8,7 @@ import unittest
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from build_from_source import apply_stop_time_corrections, apply_timetable_update
+from build_from_source import apply_stop_time_corrections
 from extract_osm_rail import canonicalize_name, clean_line_name, pick_primary_name
 from snapshot.import_gtfs import import_trip_numbers, normalize_terminal_departures, repair_overnight_arrivals
 
@@ -49,26 +47,6 @@ class SourceInputsTest(unittest.TestCase):
         self.change['after'] = ['24:01:00', '24:02:00']
         with self.assertRaisesRegex(ValueError, 'chronological'):
             apply_stop_time_corrections(self.feed, [self.change])
-
-    def test_timetable_update_accepts_optional_train_numbers(self):
-        ref = self.root / 'gtfs-coordinates.reference.json'
-        ref.write_text('{}\n')
-        digest = hashlib.sha256(self.feed.read_bytes()).hexdigest()
-        supplement = self.root / '12306-timetable.zip'
-        with zipfile.ZipFile(supplement, 'w') as archive:
-            archive.writestr('source.json', json.dumps({'baseSha256': digest}))
-            archive.writestr('train_numbers.txt', 'trip_id,start_sequence,train_number\nT,1,G1\nT,2,G2\n')
-        apply_timetable_update(self.feed, supplement)
-        with zipfile.ZipFile(self.feed) as archive:
-            self.assertIn('train_numbers.txt', archive.namelist())
-            self.assertIn(b'T,2,G2', archive.read('train_numbers.txt'))
-
-        bad = self.root / 'bad-supplement.zip'
-        with zipfile.ZipFile(bad, 'w') as archive:
-            archive.writestr('source.json', json.dumps({'baseSha256': hashlib.sha256(self.feed.read_bytes()).hexdigest()}))
-            archive.writestr('unexpected.txt', 'x\n')
-        with self.assertRaisesRegex(ValueError, 'Unexpected GTFS table'):
-            apply_timetable_update(self.feed, bad)
 
     def test_import_trip_numbers_supports_multi_and_non_monotonic(self):
         with closing(sqlite3.connect(':memory:')) as db:

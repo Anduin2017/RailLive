@@ -42,7 +42,7 @@ python3 tools/build_from_source.py --source /path/to/original-inputs
 
 ## Docker 运行
 
-镜像包含 Python 服务、网页和地图渲染库。运行需要一份与代码兼容的独立快照，包含 `data/`、`map/` 和 `space-time/`。已有快照可按下节迁移。当前仓库没有提供整套数据的公共下载地址。仅有 GTFS 压缩包还需补齐底图、站线资料并构建索引。[快照维护说明](docs/snapshot.md)
+镜像包含 Python 服务、网页和地图渲染库。运行需要一份与代码兼容的独立快照，包含 `data/`、`map/` 和 `space-time/`。当前仓库没有提供整套数据的公共下载地址。仅有 GTFS 压缩包还需补齐底图、站线资料并构建索引。[快照维护说明](docs/snapshot.md)
 
 将快照置于仓库根目录的 `snapshot/`，从仓库根目录执行：
 
@@ -53,16 +53,6 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 ```
 
 打开 <http://127.0.0.1:8080/>。容器以 UID 65534 运行，需要对快照有读取和目录遍历权限。默认地图和空白底图可离线使用，选择卫星模式时会向影像服务请求瓦片。
-
-## 迁移当前快照
-
-在拥有完整工作快照的机器上，等数据构建结束后运行：
-
-```sh
-python3 tools/export_snapshot.py --source snapshot dist/current
-```
-
-目标须为新目录。将整个 `dist/current/` 复制到目标机并作为 `/snapshot` 挂载。导出包含当前生效版本、数据库、底图和署名说明；原始下载、采集缓存和历史时空片留在工作快照里。换数据版本时，可启动第二个容器在另一端口验收。
 
 ## 本地开发
 

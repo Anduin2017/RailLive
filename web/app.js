@@ -70,7 +70,6 @@ let selectedStation = null;
 const emptyStation = {type:'FeatureCollection',features:[]};
 
 function clearStationHighlight() {
-  document.querySelector('#station-board')?.remove();
   if (typeof stationIsochrone !== 'undefined' && stationIsochrone.active) stationIsochrone.close();
   if (!selectedStation) return;
   selectedStation=null;
