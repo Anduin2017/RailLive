@@ -1,6 +1,6 @@
 # 中国铁路实况 · RailLive (https://raillive.anduinlab.com/)
 
-> 100% 纯静态、零广告、零追踪的中国铁路 2 米级实景动态地图与车次/车站/线路查询工具。自编译全国 OpenStreetMap 离线高精度铁路矢量瓦片（可缩放至 `z=17`，清晰呈现复线、道岔、站台、桥隧与城市地铁），覆盖 2.2 万余班次、3,200 余座车站与完整日历时刻表。
+> 100% 纯静态、零广告、零追踪的中国铁路 2 米级实景动态地图与车次/车站/线路查询工具。自编译全国 OpenStreetMap 离线高精度铁路矢量瓦片（可缩放至 `z=17`，清晰呈现复线、道岔、站台、桥隧与城市地铁），覆盖 1.4 万余班次、3,300 余座车站与完整日历时刻表。
 
 ## 核心特点
 
@@ -15,7 +15,7 @@
 
 主站（`https://raillive.anduinlab.com/`）支持通过查询参数直达指定对象与视角：
 
-- **定位车次**：`https://raillive.anduinlab.com/?train=G1211`（可附 `&date=YYYY-MM-DD` 指定开行日期）
+- **定位车次**：`https://raillive.anduinlab.com/?train=G1`（可附 `&date=YYYY-MM-DD` 指定开行日期）
 - **定位车站**：`https://raillive.anduinlab.com/?station=南京南` 或电报码 `?station=NKH`
 - **定位线路 / 直达运行图**：`https://raillive.anduinlab.com/?line=京沪高速线`（兼容 `?line=京沪高铁` 等常用名；附 `&diagram=1` 可直接打开该线路时间–里程运行图）
 - **实景拍车点**：`https://raillive.anduinlab.com/?spot=121.35877,31.08824,350`（WGS-84 `经度,纬度,半径(米)`，可附 `&date=YYYY-MM-DD`）

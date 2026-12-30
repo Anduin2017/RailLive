@@ -99,6 +99,22 @@ jobs:
             fi
             archive="$RUNNER_TEMP/raillive-sources.tar.gz"
             source="$RUNNER_TEMP/raillive-sources"
+            if [[ -n "$SNAPSHOT_TOKEN" && "$SNAPSHOT_URL" == https://github.com/*/releases/*download/* ]]; then
+              SNAPSHOT_URL="$(python3 -c '
+          import json, os, re, sys, urllib.parse, urllib.request
+          m = re.match(r"^https://github\.com/([^/]+)/([^/]+)/releases/(?:download/([^/]+)|latest/download)/(.+)$", os.environ["SNAPSHOT_URL"])
+          if not m:
+              sys.exit("Unsupported GitHub release download URL format.")
+          owner, repo, tag, name = m.group(1), m.group(2), m.group(3), urllib.parse.unquote(m.group(4))
+          api = f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{urllib.parse.quote(tag)}" if tag else f"https://api.github.com/repos/{owner}/{repo}/releases/latest"
+          req = urllib.request.Request(api, headers={"Authorization": "Bearer " + os.environ["SNAPSHOT_TOKEN"], "Accept": "application/vnd.github+json", "User-Agent": "raillive-pages"})
+          rel = json.loads(urllib.request.urlopen(req, timeout=30).read())
+          asset = next((a for a in rel.get("assets", []) if a.get("name") == name), None)
+          if not asset:
+              sys.exit(f"Release asset {name!r} not found in {api}")
+          print(asset["url"])
+          ')"
+            fi
             curl_args=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 --output "$archive")
             if [[ -n "$SNAPSHOT_TOKEN" ]]; then
               curl_args+=(-H "Authorization: Bearer $SNAPSHOT_TOKEN")

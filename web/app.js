@@ -123,7 +123,6 @@ function setupMapSettings() {
   for (const [prefix,[name,color]] of Object.entries(trainClasses)) {
     el('span',prefix+' · '+name,legend).style.setProperty('--traffic',color);
   }
-  el('span','纯数字车次',legend).style.setProperty('--traffic',ordinaryTrainColor);
   const storageKey = 'rails.followView';
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));

@@ -58,10 +58,10 @@ async def check(ev, wait):
     assert nj['osmCount'] / nj['total'] >= 0.85, nj
     assert nj['dirCount'] / nj['total'] >= 0.80, nj
 
-    # 3. Verify selected trip (/api/trip/<id>) for G1501 & G1211 returns OSM trackSpans and aligns with region-trains.
+    # 3. Verify selected trip (/api/trip/<id>) for G1501 & G3 returns OSM trackSpans and aligns with region-trains.
     trips_check = await ev("""(async () => {
         const out = {};
-        for (const num of ['G1501', 'G1211']) {
+        for (const num of ['G1501', 'G3']) {
             const search = await get('/api/search?q=' + num);
             const match = search.trains.find(t => t.number === num || (t.numbers || []).includes(num));
             const trip = await get('/api/trip/' + match.id);
@@ -77,7 +77,7 @@ async def check(ev, wait):
         }
         return out;
     })()""")
-    for num in ('G1501', 'G1211'):
+    for num in ('G1501', 'G3'):
         info = trips_check[num]
         assert info['osmRouted'] and info['directedTrack'] and info['spans'] >= 1 and info['matchedLen'] > 100000, (num, info)
 

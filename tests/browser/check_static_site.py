@@ -30,10 +30,10 @@ async def check(ev, wait):
               '/api/line/京沪高速线?from=map', '/api/line/京沪高速线?from=gtfs']
     with closing(sqlite3.connect(DB)) as db:
         db.row_factory = sqlite3.Row
-        for number in ('G1211', 'G6605', 'Z164', 'Z502'):
+        for number in ('G1', 'G3', 'G1501', 'Z164'):
             trip, = db.execute('SELECT id FROM trips WHERE number=? LIMIT 1', (number,)).fetchone()
             routes.extend(['/api/trip/' + trip, '/api/region-live?trip=' + trip])
-            for day in ('2026-11-02', '2026-11-19', '2027-01-31'):
+            for day in ('2026-12-28', '2026-12-29', '2027-01-31'):
                 routes.append(f'/api/relations/{trip}?day={day}')
         for route in routes:
             url = urlsplit(route)
@@ -45,14 +45,14 @@ async def check(ev, wait):
                     data['calendars'] = {k: sorted(v.split(',')) for k,v in data['calendars'].items()}
             assert actual == expected, route
 
-    await ev("""liveTimeline.jump(liveTimeline.midnight('2026-11-19')+47110000);
-      void map.jumpTo({center:toMapCoordinates([120.64,31.42]),zoom:10})""")
-    await wait("spaceTime.stats.complete && map.getSource('region-trains')?._data.features.some(f=>f.properties.number==='G1211')")
-    await ev("void search('G1211')")
-    await wait("panel.querySelector('h2')?.textContent==='G1211' && map.getSource('selected-train')?._data.features.length")
+    await ev("""liveTimeline.jump(liveTimeline.midnight('2026-12-29')+46500000);
+      void map.jumpTo({center:toMapCoordinates([120.64,31.42]),zoom:9})""")
+    await wait("spaceTime.stats.complete && map.getSource('region-trains')?._data.features.some(f=>f.properties.number==='G3')")
+    await ev("void search('G3')")
+    await wait("panel.querySelector('h2')?.textContent==='G3' && map.getSource('selected-train')?._data.features.length")
     assert await ev("!panel.querySelector('.relation-card')")
     await ev("void showStation('OHH')")
-    await wait("document.querySelector('#station-board .board-departures button')")
+    await wait("document.querySelector('#panel .station-tabs')")
     # Includes startup assets, JSON, data, glyphs and map tile requests.
     unexpected = await ev("""performance.getEntriesByType('resource').map(r=>new URL(r.name))
       .filter(u=>u.origin===location.origin && (!u.href.startsWith(new URL('.',location.href).href) ||

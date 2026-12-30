@@ -45,25 +45,13 @@ async def check_desktop(ev, wait):
     assert info['total'] >= 400 and info['down'] >= 180 and info['up'] >= 180, info
     assert info['view']['classFilter'] == 'fast' and info['view']['dirFilter'] == 'down' and info['nonWhite'] > 500, info
 
-    # Verify OSM physical-track exclusions remove Shiji HSR D1603 & Huning Intercity leaks on 京沪高速线 (2026-12-27).
-    await ev("""(() => {
-      const inp = document.querySelector('#diagram-date');
-      inp.value = '2026-12-27';
-      inp.dispatchEvent(new Event('change', {bubbles: true}));
-    })()""")
-    await wait("lineDiagram.view.dateStr === '2026-12-27' && !!lineDiagram.data")
-    dec27 = await ev("""(() => {
+    # Verify OSM physical-track exclusions remove Shiji HSR K1603 & parallel non-Jinghu leaks on 京沪高速线 (2026-12-28).
+    dec28 = await ev("""(() => {
       const ids = new Set(lineDiagram.data.trains.map(t => t.id));
       const nums = new Set(lineDiagram.data.trains.map(t => t.number));
-      return {hasD1603: ids.has('26000D16030P') || nums.has('D1603'), hasD3060: ids.has('55000D306003'), total: lineDiagram.data.stats.total};
+      return {hasK1603: ids.has('26000K160300') || nums.has('K1603'), hasT1830: ids.has('4p000T183000'), total: lineDiagram.data.stats.total};
     })()""")
-    assert not dec27['hasD1603'] and not dec27['hasD3060'] and dec27['total'] >= 400, dec27
-    await ev("""(() => {
-      const inp = document.querySelector('#diagram-date');
-      inp.value = '2026-12-28';
-      inp.dispatchEvent(new Event('change', {bubbles: true}));
-    })()""")
-    await wait("lineDiagram.view.dateStr === '2026-12-28' && !!lineDiagram.data")
+    assert not dec28['hasK1603'] and not dec28['hasT1830'] and dec28['total'] >= 400, dec28
 
     # 2. Direction filter (default 'down' -> switch 'up' -> 'both' -> back to 'down'), zoom preset, and search.
     await ev("document.querySelector('[data-diag-dir=up]').click()")
