@@ -35,7 +35,8 @@ async def drive(port,scenario,viewport=None,init_script=None):
         if init_script:
             await call('Page.enable')
             await call('Page.addScriptToEvaluateOnNewDocument',source=init_script)
-        await call('Page.navigate',url='http://127.0.0.1:'+port)
+        url=port if port.startswith(('http://','https://')) else 'http://127.0.0.1:'+port
+        await call('Page.navigate',url=url)
         await wait("document.body?.dataset.mapReady==='true'")
         try:
             await scenario(ev,wait)

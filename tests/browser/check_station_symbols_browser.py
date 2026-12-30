@@ -5,8 +5,8 @@ from browser_driver import drive
 
 
 async def check(ev, wait):
-    # Sample 04:00 on 2026-11-19 so the daily hub tier is active without departing train label halos over Beijing South.
-    await ev("liveTimeline.jump(liveTimeline.midnight('2026-11-19')+14400000)")
+    # Sample 04:00 on 2026-12-29 so the daily hub tier is active without departing train label halos over Beijing South.
+    await ev("liveTimeline.jump(liveTimeline.midnight('2026-12-29')+14400000)")
     for center,stations in [
         ([114.602,34.083],[['定远',155],['定远东',42]]),
         ([113.1128,41.457076],[['北京南',53]]),
@@ -43,7 +43,7 @@ async def check(ev, wait):
       .some(f=>f.properties.kid==='e648d816e810494b9e7e08aa11b2ad7a')""")
     assert await ev("""(async()=>{
       const m=await (await fetch('/map/station-symbols/index.json')).json();
-      const tiers=await (await fetch('/map/station-symbols/'+m.days['2026-11-19']+'.json')).json();
+      const tiers=await (await fetch('/map/station-symbols/'+m.days['2026-12-29']+'.json')).json();
       const [l,w]=m.sizes[tiers['07716fd88114427883640c2d226dbc8d']];
       const [L,W]=m.sizes[tiers['e648d816e810494b9e7e08aa11b2ad7a']];
       return L/l<=1.2 && W/w>2 && map.hasImage('platform-focus-'+tiers['e648d816e810494b9e7e08aa11b2ad7a'])

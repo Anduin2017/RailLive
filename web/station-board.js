@@ -3,8 +3,8 @@
 const stationCalendarCache = new Map();
 
 function openStationBoard(station, container) {
-  const target = container || sidebar;
-  const boardWindow = el('section', null, target, 'station-board-inline');
+  if (!container) return;
+  const boardWindow = el('section', null, container, 'station-board-inline');
   boardWindow.id = 'station-board';
   boardWindow.setAttribute('aria-label', station.name + '\u5230\u53d1\u65f6\u523b\u8868');
   const host = el('div', null, boardWindow, 'station-live');

@@ -1,7 +1,6 @@
 """Generate a complete static release from a pinned set of original feeds."""
 import argparse
 import csv
-import hashlib
 import io
 import json
 import os
@@ -29,37 +28,6 @@ STAGES = (
     'build_basemap_tiles', 'build_osm_rail_tiles', 'build_relations', 'region_live',
     'osm_route_tracks', 'station_symbols', 'space_tiles', 'audit_live',
 )
-OPTIONAL_SUPPLEMENT_TABLES = frozenset({'train_numbers.txt'})
-
-
-def apply_timetable_update(feed, supplement):
-    """Install the reconciled GTFS tables in the build copy of the base feed."""
-    target = feed.with_suffix('.updated')
-    with zipfile.ZipFile(supplement) as update:
-        metadata = json.loads(update.read('source.json'))
-        with feed.open('rb') as source:
-            if hashlib.file_digest(source, 'sha256').hexdigest() != metadata['baseSha256']:
-                raise ValueError('Refresh the 12306 timetable supplement for this GTFS edition')
-        with zipfile.ZipFile(feed) as base, zipfile.ZipFile(target, 'w') as output:
-            base_names = set(base.namelist())
-            tables = set(update.namelist()) - {'source.json'}
-            if not tables <= base_names | OPTIONAL_SUPPLEMENT_TABLES:
-                raise ValueError('Unexpected GTFS table in the timetable supplement')
-            for entry in base.infolist():
-                archive = update if entry.filename in tables else base
-                with archive.open(entry.filename) as src, output.open(entry, 'w') as dst:
-                    shutil.copyfileobj(src, dst)
-            for name in sorted(tables - base_names):
-                entry = update.getinfo(name)
-                with update.open(entry) as src, output.open(entry, 'w') as dst:
-                    shutil.copyfileobj(src, dst)
-    target.replace(feed)
-    # Keep the publisher's coordinate CSV and checksum intact. The supplement
-    # identifies separately surveyed stations by code and name.
-    reference = feed.with_name('gtfs-coordinates.reference.json')
-    manifest = json.loads(reference.read_text())
-    manifest['supplementalStations'] = metadata.get('supplementalStations', {})
-    reference.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
 
 
 def apply_stop_time_corrections(feed, changes):
@@ -138,9 +106,6 @@ def build(source, snapshot, site):
                 shutil.copy2(src, dst)
         shutil.copy2(ROOT / 'inputs/line-facts.json', staging / 'data/line-facts.json')
         shutil.copy2(ROOT / 'inputs/osm-rail.json', staging / 'data/osm-rail.json')
-        supplement = source / 'data/12306-timetable.zip'
-        if supplement.exists():
-            apply_timetable_update(staging / 'data/output_gtfs.zip', supplement)
         apply_stop_time_corrections(staging / 'data/output_gtfs.zip',
                                     json.loads((ROOT / 'inputs/stop-times.json').read_text()))
         (staging / 'space-time').mkdir()

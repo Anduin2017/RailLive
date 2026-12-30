@@ -52,7 +52,10 @@ async def check_funnel(ev, wait):
     await ev("document.querySelector('#about-panel a[href=\"./directory/\"]').click()")
 
     # 2. Directory hub page (/directory/)
-    await wait("location.pathname.endsWith('/directory/') && document.querySelector('#stations .station-item') !== null")
+    await wait(
+        "location.pathname.endsWith('/directory/') && document.readyState === 'complete'"
+        " && document.querySelector('#stations .station-item') !== null"
+    )
     dir_check = await ev("""(() => {
       const ld = JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent);
       const topbarBg = getComputedStyle(document.querySelector('.topbar')).backgroundColor;
@@ -82,7 +85,10 @@ async def check_funnel(ev, wait):
     # 3. Navigate from /directory/ -> 京沪高速线 landing page (/lines/<slug>.html)
     await ev("""Array.from(document.querySelectorAll('a[href^="../lines/"]'))
       .find(a => a.textContent.trim() === '京沪高速线').click()""")
-    await wait("location.pathname.includes('/lines/') && document.querySelector('h1')?.textContent.includes('京沪高速线')")
+    await wait(
+        "location.pathname.includes('/lines/') && document.readyState === 'complete'"
+        " && document.querySelector('h1')?.textContent.includes('京沪高速线')"
+    )
     line_check = await ev("""(() => {
       const ld = JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent);
       const topbarBg = getComputedStyle(document.querySelector('.topbar')).backgroundColor;
@@ -110,7 +116,10 @@ async def check_funnel(ev, wait):
 
     # 4. Navigate from 京沪高速线 -> 上海虹桥站 landing page (/stations/AOH.html)
     await ev('document.querySelector(\'a[href="../stations/AOH.html"]\').click()')
-    await wait("location.pathname.endsWith('/stations/AOH.html') && document.querySelector('h1')?.textContent.includes('上海虹桥站')")
+    await wait(
+        "location.pathname.endsWith('/stations/AOH.html') && document.readyState === 'complete'"
+        " && document.querySelector('h1')?.textContent.includes('上海虹桥站')"
+    )
     st_check = await ev("""(() => {
       const ld = JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent);
       const stationNode = (ld['@graph'] || []).find(x => x['@type'] === 'TrainStation');
@@ -148,11 +157,17 @@ async def check_funnel(ev, wait):
 
     # 4b. Verify manual Dark Theme preference from localStorage applies cleanly on SEO landing pages
     await ev("localStorage.setItem('rails.theme', 'dark'); location.reload()")
-    await wait("document.documentElement.dataset.theme === 'dark' && document.querySelector('h1')?.textContent.includes('上海虹桥站')")
+    await wait(
+        "document.readyState === 'complete' && document.documentElement.dataset.theme === 'dark'"
+        " && document.querySelector('h1')?.textContent.includes('上海虹桥站')"
+    )
     dark_seo = await ev("({bg: getComputedStyle(document.documentElement).backgroundColor, topbar: getComputedStyle(document.querySelector('.topbar')).backgroundColor})")
     assert dark_seo['bg'] == 'rgb(13, 19, 26)' and dark_seo['topbar'] == 'rgb(14, 40, 35)', dark_seo
     await ev("localStorage.removeItem('rails.theme'); location.reload()")
-    await wait("!document.documentElement.dataset.theme && document.querySelector('h1')?.textContent.includes('上海虹桥站')")
+    await wait(
+        "document.readyState === 'complete' && !document.documentElement.dataset.theme"
+        " && document.querySelector('h1')?.textContent.includes('上海虹桥站')"
+    )
 
     # 5. Click CTA button on /stations/AOH.html -> interactive map opens directly on 上海虹桥!
     await ev("document.querySelector('.cta-button').click()")
@@ -163,8 +178,9 @@ async def check_funnel(ev, wait):
 
 async def main(raw_base: str):
     base = normalize_base(raw_base)
-    verify_http_endpoints(f'http://127.0.0.1:{base}')
-    await drive(base, check_funnel)
+    http_base = base if base.startswith(('http://', 'https://')) else f'http://127.0.0.1:{base}'
+    verify_http_endpoints(http_base)
+    await drive(raw_base, check_funnel)
     print('SEO directory, line & station landing pages, internal link mesh, and expanded sitemap passed.')
 
 
