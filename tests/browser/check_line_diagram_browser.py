@@ -115,7 +115,10 @@ async def check_desktop(ev, wait):
 
     # 4. Cold-start ?line=沪宁城际线&diagram=1&date=2026-12-28 deep link + Dark Theme.
     await ev("location.assign('./?line=' + encodeURIComponent('沪宁城际线') + '&diagram=1&date=2026-12-28')")
-    await wait("document.body?.dataset.mapReady === 'true'")
+    await wait(
+        "new URLSearchParams(location.search).get('line') === '沪宁城际线'"
+        " && document.body?.dataset.mapReady === 'true' && typeof lineDiagram !== 'undefined'"
+    )
     await wait("lineDiagram.isOpen && !!lineDiagram.data && document.querySelector('.diagram-loading')?.hidden")
     deep = await ev("""(() => {
       const d = lineDiagram.data;
