@@ -720,6 +720,11 @@
 :root[data-theme=dark] .spotter-sub {
   color: #9cb2c0;
 }
+:root[data-theme=dark] .spotter-privacy-note {
+  background: #142a24;
+  border-color: #265446;
+  color: #8ad8c0;
+}
 :root[data-theme=dark] .spotter-chip {
   background: #18232f;
   border-color: #2b3d4f;

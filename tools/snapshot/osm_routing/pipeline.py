@@ -805,7 +805,9 @@ def build(
             if old.name != cached_gz.name:
                 old.unlink(missing_ok=True)
         gz_tmp = cached_gz.with_suffix('.tmp')
-        with output_path.open('rb') as src, gzip.open(gz_tmp, 'wb', compresslevel=6) as dst:
+        with output_path.open('rb') as src, gz_tmp.open('wb') as raw, gzip.GzipFile(
+            filename='', mode='wb', fileobj=raw, compresslevel=6, mtime=0
+        ) as dst:
             shutil.copyfileobj(src, dst)
         gz_tmp.replace(cached_gz)
     except OSError as exc:

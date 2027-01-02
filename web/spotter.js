@@ -58,6 +58,14 @@ function formatSpotParam(lon, lat, radiusM = 350, windowId = 'all') {
   return windowId && windowId !== 'all' ? `${base},${windowId}` : base;
 }
 
+function buildSpotShareSelection(spot, dateStr) {
+  if (!spot || spot.fromGps) return null;
+  return {
+    spot: formatSpotParam(spot.lon, spot.lat, spot.radiusM, spot.windowId),
+    date: dateStr
+  };
+}
+
 // Find all distinct track passes of polyline pieces within radiusM of WGS-84 (lon, lat).
 function projectPointToPieces(pieces, lon, lat, radiusM) {
   if (!pieces?.length || !(radiusM > 0)) return [];
@@ -401,7 +409,7 @@ if (typeof document !== 'undefined') {
       setPicking(false);
       const pos = typeof gpsLocate !== 'undefined' ? gpsLocate.position : null;
       if (pos) {
-        void openSpot(pos.lon, pos.lat, activeSpot?.radiusM || 350, {trackName: '当前 GPS 位置', focusView: true});
+        void openSpot(pos.lon, pos.lat, activeSpot?.radiusM || 350, {trackName: '当前 GPS 位置', focusView: true, fromGps: true});
         return;
       }
       if (typeof gpsLocate !== 'undefined') {
@@ -411,7 +419,7 @@ if (typeof document !== 'undefined') {
           const fix = gpsLocate.position;
           if (fix) {
             unsubscribe();
-            void openSpot(fix.lon, fix.lat, activeSpot?.radiusM || 350, {trackName: '当前 GPS 位置', focusView: true});
+            void openSpot(fix.lon, fix.lat, activeSpot?.radiusM || 350, {trackName: '当前 GPS 位置', focusView: true, fromGps: true});
           } else if (gpsLocate.state === 'off') {
             unsubscribe();
           }
@@ -437,16 +445,27 @@ if (typeof document !== 'undefined') {
       if (!body) return;
       body.replaceChildren();
 
-      const {lon, lat, radiusM, trackName, windowId, classFilter} = activeSpot;
+      const {lon, lat, radiusM, trackName, windowId, classFilter, fromGps} = activeSpot;
       const dateStr = liveTimeline.iso(liveTimeline.time()).slice(0, 10);
 
       const meta = el('div', null, body, 'spotter-meta');
       const titleText = trackName ? `${trackName} · ` : '';
       el('span', `${titleText}${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E · ${dateStr}`, meta);
+      if (fromGps) {
+        el('div', '本地 GPS 点位 · 坐标未写入地址栏，防止误泄位置', body, 'spotter-privacy-note');
+      }
 
       const quickActions = el('div', null, body, 'spotter-actions');
       action(quickActions, '重选点位', () => setPicking(true));
       action(quickActions, '当前 GPS', () => useCurrentGpsForSpot());
+      if (fromGps) {
+        action(quickActions, '写入分享链接', () => {
+          if (!activeSpot) return;
+          activeSpot.fromGps = false;
+          syncSpotShare();
+          renderPanelBody();
+        });
+      }
       const satBtn = document.querySelector('#satellite-basemap');
       if (satBtn && !satBtn.disabled) {
         action(quickActions, satBtn.getAttribute('aria-pressed') === 'true' ? '切回铁路图' : '卫星对照', () => {
@@ -583,10 +602,13 @@ if (typeof document !== 'undefined') {
     function syncSpotShare() {
       if (!activeSpot) return;
       const dateStr = liveTimeline.iso(liveTimeline.time()).slice(0, 10);
-      syncShareState(
-        {spot: formatSpotParam(activeSpot.lon, activeSpot.lat, activeSpot.radiusM, activeSpot.windowId), date: dateStr},
-        `实景拍车点${activeSpot.trackName ? ' · ' + activeSpot.trackName : ''}${pageBrandSuffix}`
-      );
+      const title = `实景拍车点${activeSpot.trackName ? ' · ' + activeSpot.trackName : ''}${pageBrandSuffix}`;
+      const selection = buildSpotShareSelection(activeSpot, dateStr);
+      if (!selection) {
+        syncShareState(null, title, {keepSpot: true});
+        return;
+      }
+      syncShareState(selection, title);
     }
 
     async function runScan() {
@@ -661,7 +683,8 @@ if (typeof document !== 'undefined') {
         radiusM: Math.max(25, Math.min(2000, Math.round(radiusM))),
         trackName: opts.trackName || '',
         windowId: opts.windowId || 'all',
-        classFilter: 'all'
+        classFilter: 'all',
+        fromGps: Boolean(opts.fromGps)
       };
       syncSpotShare();
       section('实景拍车点', true);
@@ -841,6 +864,7 @@ if (typeof module !== 'undefined' && module.exports) {
     formatSpotClock,
     parseSpotParam,
     formatSpotParam,
+    buildSpotShareSelection,
     projectPointToPieces,
     solveCurvePass,
     solveDisplayPass,

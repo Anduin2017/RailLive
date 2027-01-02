@@ -193,6 +193,15 @@ assert.deepEqual(spotter.parseSpotParam('121.35120,31.08300,150,around'), {
 assert.equal(spotter.parseSpotParam('10,20,150'), null, 'out-of-China coordinates must be rejected');
 assert.equal(spotter.formatSpotParam(121.3512, 31.083, 350, 'all'), '121.35120,31.08300,350');
 assert.equal(spotter.formatSpotParam(121.3512, 31.083, 50, 'morning'), '121.35120,31.08300,50,morning');
+assert.equal(
+  spotter.buildSpotShareSelection({lon: 121.3512, lat: 31.083, radiusM: 350, windowId: 'all', fromGps: true}, '2027-01-02'),
+  null,
+  'GPS-originated spot must not emit URL share params by default'
+);
+assert.deepEqual(
+  spotter.buildSpotShareSelection({lon: 121.3512, lat: 31.083, radiusM: 150, windowId: 'morning', fromGps: false}, '2027-01-02'),
+  {spot: '121.35120,31.08300,150,morning', date: '2027-01-02'}
+);
 
 // 6. Showcase landmarks sanity + polygon ring closure.
 assert.equal(spotter.SHOWCASE_LANDMARKS.length, 6);
@@ -243,6 +252,7 @@ process.stdout.write('OK\n');
         for sel in (
             ':root[data-theme=dark] .spotter-ctrl .spotter-ctrl-button',
             ':root[data-theme=dark] .spotter-pick-banner',
+            ':root[data-theme=dark] .spotter-privacy-note',
             ':root[data-theme=dark] .showcase-chip',
             ':root[data-theme=dark] .spotter-row',
         ):
@@ -251,6 +261,214 @@ process.stdout.write('OK\n');
         theme_js = (ROOT / 'web/theme.js').read_text(encoding='utf-8')
         for layer_id in ('spotter-radius-fill', 'spotter-radius-ring', 'spotter-pin'):
             self.assertIn(f"'{layer_id}'", theme_js)
+
+    def test_spotter_gps_privacy_and_route_view_source_url_allowlist(self):
+        node_code = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+
+// 1. Verify safeExternalUrl in web/route-view.js enforces strict http:/https: protocol allowlist.
+const routeViewSrc = fs.readFileSync(process.argv[3], 'utf-8');
+assert.ok(routeViewSrc.includes('safeExternalUrl(line.facts?.sourceUrl)'), 'route-view.js must sanitize sourceUrl');
+const fnMatch = routeViewSrc.match(/function safeExternalUrl\([\s\S]*?\n\}/);
+assert.ok(fnMatch, 'safeExternalUrl helper must exist in route-view.js');
+const rvCtx = {URL};
+vm.runInNewContext(fnMatch[0] + '\nthis.safeExternalUrl = safeExternalUrl;', rvCtx);
+assert.equal(rvCtx.safeExternalUrl('https://www.beijing.gov.cn/a.html'), 'https://www.beijing.gov.cn/a.html');
+assert.equal(rvCtx.safeExternalUrl('http://example.org/doc'), 'http://example.org/doc');
+assert.equal(rvCtx.safeExternalUrl('javascript:alert(1)'), '');
+assert.equal(rvCtx.safeExternalUrl('JAVASCRIPT:alert(1)'), '');
+assert.equal(rvCtx.safeExternalUrl('data:text/html,<script>alert(1)</script>'), '');
+assert.equal(rvCtx.safeExternalUrl('file:///etc/passwd'), '');
+assert.equal(rvCtx.safeExternalUrl('/relative/path'), '');
+assert.equal(rvCtx.safeExternalUrl(''), '');
+assert.equal(rvCtx.safeExternalUrl(null), '');
+
+// 2. Verify live railSpotter + app.js syncShareState GPS privacy flow.
+const appSrc = fs.readFileSync(process.argv[2], 'utf-8');
+const syncMatch = appSrc.match(/function syncShareState\([\s\S]*?\n\}/);
+assert.ok(syncMatch, 'syncShareState must exist in app.js');
+
+function makeNode(tag, text = '', className = '') {
+  const node = {
+    tagName: tag.toUpperCase(),
+    textContent: text || '',
+    className: className || '',
+    id: '',
+    children: [],
+    dataset: {},
+    attrs: {},
+    style: {setProperty() {}},
+    isConnected: true,
+    append(...kids) {
+      for (const k of kids) {
+        this.children.push(k);
+        k.parentNode = this;
+      }
+    },
+    replaceChildren() { this.children = []; },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    click() { if (this.onclick) this.onclick(); },
+  };
+  return node;
+}
+
+function findAll(root, pred, out = []) {
+  if (pred(root)) out.push(root);
+  for (const child of root.children || []) findAll(child, pred, out);
+  return out;
+}
+
+const panel = makeNode('div');
+const locationObj = {href: 'https://raillive.anduinlab.com/'};
+const historyCalls = [];
+const sandbox = {
+  Math, Number, Array, Object, Map, Set, Boolean, String, Date, URL, AbortController,
+  performance: {now: () => 1000},
+  isFinite, parseFloat, parseInt,
+  defaultPageTitle: '中国铁路实况',
+  pageBrandSuffix: ' · 中国铁路实况',
+  shareQueryKeys: ['trip', 'train', 'station', 'line', 'q', 'spot', 'date', 'from', 'to', 'diagram'],
+  location: locationObj,
+  history: {
+    replaceState(_s, _t, url) {
+      locationObj.href = String(url);
+      historyCalls.push(locationObj.href);
+    },
+  },
+  document: {
+    title: '',
+    querySelector(sel) {
+      if (sel === '#spotter-body') return findAll(panel, n => n.id === 'spotter-body')[0] || null;
+      return null;
+    },
+    createElement(tag) { return makeNode(tag); },
+    addEventListener() {},
+  },
+  window: {},
+  panel,
+  panelVersion: 0,
+  route: {type: 'FeatureCollection', features: []},
+  map: {
+    getSource() { return null; },
+    getCanvas() { return {style: {}}; },
+    getZoom() { return 15; },
+    easeTo() {},
+  },
+  trainClasses: {},
+  ordinaryTrainColor: '#1f7a5a',
+  toMapCoordinates: p => p,
+  fromMapCoordinates: (x, y) => [x, y],
+  mapPadding: () => ({top: 0, right: 0, bottom: 0, left: 0}),
+  clearStationHighlight() {},
+  refreshRoute() {},
+  section() { panel.replaceChildren(); },
+  setPanelWindow() {},
+  clearMapSelection() {},
+  el(tag, text, parent, cls) {
+    const n = makeNode(tag, text, cls);
+    if (parent) parent.append(n);
+    return n;
+  },
+  action(parent, label, handler, cls) {
+    const btn = makeNode('button', label, cls);
+    btn.onclick = handler;
+    if (parent) parent.append(btn);
+    return btn;
+  },
+  liveTimeline: {
+    time: () => Date.parse('2027-01-02T08:30:00+08:00'),
+    iso: () => '2027-01-02T08:30:00+08:00',
+    midnight: () => Date.parse('2027-01-02T00:00:00+08:00'),
+    detachTrip() {},
+    attachBoard() {},
+  },
+  spaceTime: {
+    async loadSpotRange() {},
+  },
+  gpsLocate: {
+    state: 'tracking',
+    position: {lon: 121.49012, lat: 31.23456},
+    onUpdate() { return () => {}; },
+  },
+};
+sandbox.window = sandbox;
+
+vm.runInNewContext(syncMatch[0], sandbox);
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf-8'), sandbox);
+
+(async () => {
+  const rs = sandbox.window.railSpotter;
+  assert.ok(rs, 'railSpotter must initialize in browser-like window');
+
+  // Step A: Map-picked spot writes ?spot= normally.
+  await rs.openSpot(121.3512, 31.083, 350, {trackName: '沪昆线'});
+  assert.ok(locationObj.href.includes('spot=121.35120%2C31.08300%2C350'), `expected spot param, got ${locationObj.href}`);
+  assert.equal(rs.active.fromGps, false);
+
+  // Step B: Clicking "当前 GPS" scrubs the old ?spot=, never writes GPS coords, and keeps panel active.
+  const gpsBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === '当前 GPS')[0];
+  assert.ok(gpsBtn, '当前 GPS button must be rendered');
+  gpsBtn.click();
+  await new Promise(r => setImmediate(r));
+  assert.ok(rs.active, 'GPS spot must stay active and not be cleared by syncShareState');
+  assert.equal(rs.active.fromGps, true);
+  assert.ok(!locationObj.href.includes('spot='), `GPS spot leaked into URL: ${locationObj.href}`);
+  assert.ok(!locationObj.href.includes('121.49012'), `GPS lon leaked into URL: ${locationObj.href}`);
+  assert.ok(
+    findAll(panel, n => n.className === 'spotter-privacy-note').length === 1,
+    'privacy notice must be shown for local GPS spot'
+  );
+
+  // Step C: Changing radius and window while on GPS spot keeps URL clean.
+  const r150 = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === '150m')[0];
+  assert.ok(r150, '150m chip must exist');
+  r150.click();
+  await new Promise(r => setImmediate(r));
+  const morning = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === '上午')[0];
+  assert.ok(morning, '上午 chip must exist');
+  morning.click();
+  await new Promise(r => setImmediate(r));
+  assert.equal(rs.active.radiusM, 150);
+  assert.equal(rs.active.windowId, 'morning');
+  assert.ok(!locationObj.href.includes('spot='), `radius/window change leaked GPS into URL: ${locationObj.href}`);
+
+  // Step D: Explicit opt-in button writes shareable ?spot= URL.
+  const shareBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === '写入分享链接')[0];
+  assert.ok(shareBtn, 'explicit opt-in share button must exist');
+  shareBtn.click();
+  assert.equal(rs.active.fromGps, false);
+  assert.ok(
+    locationObj.href.includes('spot=121.49012%2C31.23456%2C150%2Cmorning'),
+    `opt-in share should write spot param, got ${locationObj.href}`
+  );
+  assert.equal(findAll(panel, n => n.className === 'spotter-privacy-note').length, 0);
+
+  // Step E: Navigating away (syncShareState(null)) still clears active spotter as before.
+  sandbox.syncShareState(null);
+  assert.equal(rs.active, null, 'syncShareState(null) must still clear active spotter');
+
+  process.stdout.write('OK\n');
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        proc = subprocess.run(
+            [
+                'node', '-e', node_code,
+                str(ROOT / 'web/spotter.js'),
+                str(ROOT / 'web/app.js'),
+                str(ROOT / 'web/route-view.js'),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, f'Node GPS privacy / sourceUrl test failed:\n{proc.stderr}\n{proc.stdout}')
+        self.assertEqual(proc.stdout.strip(), 'OK')
 
 
 if __name__ == '__main__':

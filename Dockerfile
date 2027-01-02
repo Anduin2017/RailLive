@@ -1,5 +1,7 @@
 FROM python:3.13-slim AS build
 WORKDIR /src
+COPY LICENSE THIRD_PARTY.md ./
+COPY licenses/ licenses/
 COPY backend/ backend/
 COPY tools/prepare.py tools/
 COPY tools/snapshot/ tools/snapshot/

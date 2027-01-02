@@ -483,6 +483,7 @@ table .train-number-change{margin-left:6px;vertical-align:middle}
 
 .spotter-body{display:flex;flex-direction:column;gap:8px;font-variant-numeric:tabular-nums}
 .spotter-meta{font-size:12px;color:#4a6357;line-height:1.4}
+.spotter-privacy-note{font-size:11px;color:#1b6452;background:#eef7f2;border:1px solid #cce3d6;border-radius:6px;padding:4px 8px;line-height:1.4}
 .spotter-actions{display:flex;flex-wrap:wrap;gap:5px}
 .spotter-actions button{padding:4px 9px;font-size:12px;font-weight:600}
 .spotter-chip-row{display:flex;align-items:center;flex-wrap:wrap;gap:4px}

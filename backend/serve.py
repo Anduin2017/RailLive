@@ -1,7 +1,7 @@
 """Serve the public web tree and the read-only timetable API."""
 from contextlib import closing
 import gzip
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import os
 from pathlib import Path
 import sqlite3
@@ -31,7 +31,7 @@ def main():
 
     class PublicHandler(Handler):
         def __init__(self, *args, **kwargs):
-            SimpleHTTPRequestHandler.__init__(self, *args, directory=root / 'public', **kwargs)
+            super().__init__(*args, directory=str(root / 'public'), **kwargs)
 
         def _serve_seo(self, *, send_body: bool) -> bool:
             resolved = render_dynamic_path(urlsplit(self.path).path)

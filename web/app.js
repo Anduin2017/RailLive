@@ -50,8 +50,8 @@ function hasSelectionParam(params) {
     || Boolean(params.get('from')?.trim() && params.get('to')?.trim());
 }
 
-function syncShareState(selection = null, title = defaultPageTitle) {
-  if (!selection?.spot && typeof railSpotter !== 'undefined') railSpotter.clear();
+function syncShareState(selection = null, title = defaultPageTitle, opts = null) {
+  if (!selection?.spot && !opts?.keepSpot && typeof railSpotter !== 'undefined') railSpotter.clear();
   document.title = title || defaultPageTitle;
   try {
     const url = new URL(location.href);

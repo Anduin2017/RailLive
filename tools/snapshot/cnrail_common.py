@@ -12,7 +12,7 @@ ID = re.compile('[0-9a-f]{32}')
 
 def tile_ids():
     """Yield station IDs present in locally supplied offline vector tiles."""
-    for path in (ROOT / 'map/tiles').glob('*/*/*.pbf'):
+    for path in sorted((ROOT / 'map/tiles').glob('*/*/*.pbf')):
         for tag, layer in fields(path.read_bytes()):
             if tag != 3:
                 continue
