@@ -355,10 +355,10 @@ def repair_shapes(db):
         WHERE shape<>'' ORDER BY trip,seq"""):
         visits[shape,trip].append((code,(x,y),seconds(arr),seconds(dep)))
     by_shape = defaultdict(list)
-    for shape,trip,number in db.execute("SELECT shape,id,number FROM trips WHERE shape<>''"):
+    for shape,trip,number in db.execute("SELECT shape,id,number FROM trips WHERE shape<>'' ORDER BY id"):
         by_shape[shape].append((trip,number))
     repaired = 0
-    for shape,blob in db.execute('SELECT id,path FROM shapes').fetchall():
+    for shape,blob in db.execute('SELECT id,path FROM shapes ORDER BY id').fetchall():
         path = list(map(tuple,json.loads(gzip.decompress(blob))))
         if len(set(path))==len(path):
             continue

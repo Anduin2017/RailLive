@@ -1,7 +1,6 @@
 """Build the offline railway graph and verify candidate map labels against station geometry."""
 from collections import defaultdict
 from contextlib import closing
-from datetime import datetime, timezone
 import hashlib
 import gzip
 import json
@@ -16,7 +15,7 @@ from index_rail_map import ZOOM, named_features, tile_coordinate, distance_to_ti
 
 def map_crosswalk(graph):
     paths = defaultdict(lambda: defaultdict(list))
-    for tile in (ROOT/'map/tiles'/str(ZOOM)).glob('*/*.pbf'):
+    for tile in sorted((ROOT/'map/tiles'/str(ZOOM)).glob('*/*.pbf')):
         cell = int(tile.parent.name), int(tile.stem)
         for kind,name,parts in named_features(tile):
             if kind == b'rail':
@@ -84,7 +83,7 @@ def main():
                 continue
             content = path.read_bytes()
             document[kind][path.stem] = json.loads(content)
-            provenance[kind+'/'+path.stem] = [int(path.stat().st_mtime), hashlib.sha256(content).hexdigest()]
+            provenance[kind+'/'+path.stem] = [0, hashlib.sha256(content).hexdigest()]
     keep = set(tile_ids())
     for record in document['feature'].values():
         keep.update(k for kind,k in references(record.get('data',{})) if kind=='poi')
@@ -93,7 +92,7 @@ def main():
         if views:
             keep.add(kid)
             keep.update(k for kind,k in references(views) if kind=='poi')
-    for kid in document['poi'].keys() - keep:
+    for kid in sorted(document['poi'].keys() - keep):
         del document['poi'][kid]
         del provenance['poi/'+kid]
     document['provenance'] = provenance
@@ -102,16 +101,19 @@ def main():
         graph = RailwayGraph(document,db,json.loads((ROOT/'data/line-facts.json').read_text()))
     document['mapLinks'],document['mapCandidates'] = map_crosswalk(graph)
     document['collection'] = report
-    document['collection']['stale'] = [key for key in errors if key in provenance]
+    document['collection']['stale'] = sorted(key for key in errors if key in provenance)
     if provenance:
-        dates = [r[0] for r in provenance.values()]
-        document['collection'].update(api= 'http://cnrail.geogv.org/api/', locale='zhcn',
-            firstRetrieved=datetime.fromtimestamp(min(dates),timezone.utc).isoformat(),
-            lastRetrieved=datetime.fromtimestamp(max(dates),timezone.utc).isoformat(),
-            dataset=json.loads((ROOT/'map/coverage.json').read_text())['dataset'])
+        document['collection'].update(
+            api='http://cnrail.geogv.org/api/',
+            locale='zhcn',
+            dataset=json.loads((ROOT/'map/coverage.json').read_text())['dataset'],
+        )
     temporary = SNAPSHOT.with_suffix('.building')
-    with gzip.open(temporary,'wt',encoding='utf8') as out:
-        json.dump(document,out,ensure_ascii=False,separators=(',',':'))
+    payload = json.dumps(document, ensure_ascii=False, separators=(',', ':'), sort_keys=True).encode('utf-8')
+    with temporary.open('wb') as raw, gzip.GzipFile(
+        filename='', mode='wb', fileobj=raw, compresslevel=9, mtime=0
+    ) as out:
+        out.write(payload)
     temporary.replace(SNAPSHOT)
     print({k:len(document[k]) for k in ('poi','feature','mapLinks')})
 

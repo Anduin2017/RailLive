@@ -347,11 +347,32 @@ def motion_lines(db, trip):
     return lines
 
 
+SECURITY_HEADERS = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "strict-origin-when-cross-origin"),
+    ("X-Frame-Options", "SAMEORIGIN"),
+)
+
+
+def public_root():
+    if (ROOT / "public").is_dir():
+        return ROOT / "public"
+    if (ROOT.parent / "web").is_dir():
+        return ROOT.parent / "web"
+    return ROOT / "public"
+
+
 class Handler(SimpleHTTPRequestHandler):
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".pbf": "application/x-protobuf"}
 
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=ROOT, **kwargs)
+        kwargs.setdefault("directory", str(public_root()))
+        super().__init__(*args, **kwargs)
+
+    def end_headers(self):
+        for header, value in SECURITY_HEADERS:
+            self.send_header(header, value)
+        super().end_headers()
 
     def do_GET(self):
         url = urlsplit(self.path)
@@ -365,7 +386,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.log_error("Timetable database query failed")
                 self.send_json({"error": "本地时刻表不可用"}, 503)
         elif re.fullmatch(r"/map/tiles/\d+/\d+/\d+\.pbf", url.path):
-            if not (ROOT / url.path.lstrip("/")).is_file():
+            if not Path(self.translate_path(url.path)).is_file():
                 self.send_response(204)
                 self.end_headers()
                 return

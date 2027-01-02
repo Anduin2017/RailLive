@@ -31,7 +31,7 @@ def geometry(archive):
                    round(float(p["shape_pt_lat"]), 5)) for p in points]
         path = [(lon, lat) for _, lon, lat in sorted(coords)]
         path = [point for point, _ in itertools.groupby(path)]
-        yield shape, gzip.compress(json.dumps(path, separators=(",", ":")).encode(), compresslevel=3)
+        yield shape, gzip.compress(json.dumps(path, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
 
 
 def line_stations(lines):
@@ -139,13 +139,13 @@ def merge_station_aliases(db, source_aliases):
     # coordinates only count as one physical station with independent evidence.
     from railway_graph import station_views
     identities = defaultdict(set)
-    for path in (DATA/'cnrail-source/poi').glob('*.json'):
+    for path in sorted((DATA/'cnrail-source/poi').glob('*.json')):
         for view in station_views(json.loads(path.read_text())):
             if view.get('name'):
                 identities[view['name']].add((path.stem,view.get('tele_code')))
     db.execute("CREATE TEMP TABLE unique_source_station(name TEXT PRIMARY KEY,code TEXT)")
     db.executemany("INSERT INTO unique_source_station VALUES (?,?)",
-                   ((name,next(iter(records))[1]) for name,records in identities.items() if len(records)==1))
+                   ((name,next(iter(records))[1]) for name,records in sorted(identities.items()) if len(records)==1))
     db.execute("CREATE TABLE station_aliases(alias TEXT PRIMARY KEY, station TEXT NOT NULL)")
     db.execute("""
         WITH identified AS (

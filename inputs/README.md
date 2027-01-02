@@ -20,7 +20,7 @@
 `tools/build_from_source.py` 中的 `SOURCE_FILES` 是完整清单。原始输入目录包含：
 
 - `data/` 内的 GTFS 发行文件、许可、线路表、同版本坐标参考和采集的原始站线数据。
-- `data/12306-timetable.zip` 是与基础 GTFS 配套的普速时刻表补充包。包内的 `source.json` 记录来源、基础文件 SHA-256 和始发日期范围。编译器在工作副本里替换包中列出的 GTFS 表，并保留基础轨迹与原始归档。换用另一期 GTFS 时，重新核对补充包或移除该文件。
+- `inputs/osm-rail.json` 锁定纯 WGS-84 OpenStreetMap 铁路提取归档的校验和与下载地址，由构建脚本在本地缓存或 CI 阶段拉取并编译 `map/osm-rail/` 与轨道拓扑路由。
 - `map/` 内的原始矢量瓦片、地图样式、字形、精灵、覆盖信息和轨道细节。
 
 第三方原始快照不在公开 Git 仓库中提交（`inputs/raw/` 已加入 `.gitignore`）。本地构建时可将外部归档解压至 `inputs/raw/` 或通过 `--source` 指定路径；GitHub Actions 通过 `RAILLIVE_SNAPSHOT_URL`、`RAILLIVE_SNAPSHOT_SHA256`（以及可选的 `RAILLIVE_SNAPSHOT_TOKEN`）拉取校验后重建。各数据来源、许可与署名要求见 [第三方说明](../THIRD_PARTY.md)。SQLite 索引、对账报告、拆分底图和时空片均由编译生成。

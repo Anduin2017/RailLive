@@ -34,6 +34,10 @@ def prepare(output, snapshot):
                 )
     public = output / 'public'
     shutil.copytree(ROOT / 'web', public, dirs_exist_ok=True)
+    shutil.copy2(ROOT / 'LICENSE', public / 'LICENSE')
+    notices = (ROOT / 'THIRD_PARTY.md').read_text(encoding='utf-8').replace('web/vendor/', 'vendor/')
+    (public / 'THIRD_PARTY.md').write_text(notices, encoding='utf-8')
+    shutil.copytree(ROOT / 'licenses', public / 'licenses', dirs_exist_ok=True)
     link('public/train-motion.js', output / 'train-motion.js')
     link('public/geo.js', output / 'geo.js')
     for name in ('data', 'map', 'space-time'):

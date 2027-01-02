@@ -47,12 +47,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: inputs/osm-routes-cache
-          key: osm-routes-${{ hashFiles('inputs/osm-rail.json', 'tools/snapshot/osm_route_tracks.py', 'tools/snapshot/osm_routing/*.py', 'tools/snapshot/build_relations.py', 'tools/snapshot/relation-profile.cjs', 'tools/snapshot/infer_routes.py', 'backend/railway_graph.py', 'backend/train_classes.py', 'backend/departure_paths.py', 'backend/departure_fallbacks.py', 'backend/corridor_paths.py', 'backend/shape_excursions.py', 'backend/index_rail_map.py', 'backend/region_live.py', 'backend/server.py', 'backend/catalog.py', 'web/train-motion.js', 'web/geo.js') }}-${{ vars.RAILLIVE_SNAPSHOT_SHA256 }}
+          key: osm-routes-${{ hashFiles('inputs/osm-rail.json', 'inputs/line-facts.json', 'inputs/stop-times.json', 'tools/snapshot/import_gtfs.py', 'tools/snapshot/build_cnrail.py', 'tools/snapshot/osm_route_tracks.py', 'tools/snapshot/osm_routing/*.py', 'tools/snapshot/build_relations.py', 'tools/snapshot/relation-profile.cjs', 'tools/snapshot/infer_routes.py', 'backend/railway_graph.py', 'backend/train_classes.py', 'backend/departure_paths.py', 'backend/departure_fallbacks.py', 'backend/corridor_paths.py', 'backend/shape_excursions.py', 'backend/index_rail_map.py', 'backend/region_live.py', 'backend/server.py', 'backend/catalog.py', 'web/train-motion.js', 'web/geo.js') }}-${{ vars.RAILLIVE_SNAPSHOT_SHA256 }}
       - name: Prepare OSM railway compiler and source archive
         if: github.event_name != 'pull_request'
         shell: bash
         run: |
-          python3 -m pip install --quiet shapely
+          python3 -m pip install --quiet shapely==2.2.0
           mkdir -p inputs/cache
           read -r filename sha url mirror < <(python3 -c "import json; m=json.load(open('inputs/osm-rail.json')); print(m['filename'], m['sha256'], m['url'], m.get('mirrorUrl', ''))")
           target="inputs/cache/$filename"
@@ -69,7 +69,7 @@ jobs:
           fi
           if [[ ! -f "$target" ]]; then
             echo "Pinned OSM Release asset unavailable; extracting from OSM PBF fallback..."
-            python3 -m pip install --quiet osmium
+            python3 -m pip install --quiet osmium==4.4.0
             curl --fail --silent --show-error --location --retry 3 --max-time 600 -o "$RUNNER_TEMP/china-latest.osm.pbf" https://download.openstreetmap.fr/extracts/asia/china-latest.osm.pbf
             pbfs=("$RUNNER_TEMP/china-latest.osm.pbf")
             if curl --fail --silent --show-error --location --retry 2 --max-time 300 -o "$RUNNER_TEMP/taiwan-latest.osm.pbf" https://download.geofabrik.de/asia/taiwan-latest.osm.pbf; then

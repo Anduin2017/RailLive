@@ -16,6 +16,18 @@ function hasPosition(stop) {
   return Number.isFinite(stop.lon) && Number.isFinite(stop.lat) && (!stop.coordinateQuality || stop.coordinateQuality === 'reference');
 }
 
+function safeExternalUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
 function polylineLengthMeters(pts) {
   let total = 0;
   for (let i = 1; i < pts.length; i++) {
@@ -399,9 +411,10 @@ function showLine(name, origin = '', station = null, focusView = followView.line
       el('dt', label, item);
       el('dd', value, item);
     }
-    if (line.facts?.sourceUrl) {
-      const source = el('a', line.facts.sourceName, el('p', '资料来源：', panel, 'meta'));
-      source.href = line.facts.sourceUrl;
+    const safeSourceUrl = safeExternalUrl(line.facts?.sourceUrl);
+    if (safeSourceUrl) {
+      const source = el('a', line.facts.sourceName || safeSourceUrl, el('p', '资料来源：', panel, 'meta'));
+      source.href = safeSourceUrl;
       source.target = '_blank';
       source.rel = 'noopener noreferrer';
     }
